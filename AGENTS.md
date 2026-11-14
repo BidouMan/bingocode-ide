@@ -99,7 +99,7 @@ engine/
 | `get_marker(s)`、`raycast` | `markers.py` |
 | 镜头跟随 | `camera.py` |
 | 键鼠输入、`input()` | `input_api.py` |
-| 计时器、`time_passed` | `timing.py` |
+| 计时器（`Timer`，`once=` 只触发一次） | `timing.py` |
 | 暂停/停止/广播/FPS | `game_control.py` |
 | 音效 | `audio.py` |
 | 文字/震动/随机数/显示碰撞 | `effects.py` |

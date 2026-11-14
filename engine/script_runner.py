@@ -163,7 +163,7 @@ def _callable_member_names():
 
 
 def _engine_function_names():
-    """引擎提供的全局函数（key_down / time_passed / is_touch ...），同样不能漏括号"""
+    """引擎提供的全局函数（key_down / load_map / raycast ...），同样不能漏括号"""
     try:
         import bingo_engine
     except Exception:

@@ -65,6 +65,12 @@
           "code": "bullet.gravity = False",
           "desc": "地图开了重力以后，所有角色默认都会往下掉。把角色的 gravity 改成 False，它就不会下落了，撞墙、落地等碰撞都不受影响，适合做子弹、会飞的敌人。\n注意：关掉重力的角色用 jump() 会一直往上飞，不会自己落下来。",
           "badgeType": "property"
+        },
+        {
+          "label": "visible 是否显示",
+          "code": "hero.visible = False\nhero.visible = True",
+          "desc": "角色现在是显示还是隐藏。\nvisible = False 就等于 hide()，visible = True 就等于 show()。\n也可以读取：if hero.visible: ...\n做「一闪一闪」效果时最方便。",
+          "badgeType": "property"
         }
       ]
     },
@@ -466,8 +472,8 @@
       "funcs": [
         {
           "label": "Timer 创建计时器",
-          "code": "clock = Timer(2)         # 每 2 秒，循环触发\nclock = Timer(2, False)  # 只触发一次",
-          "desc": "创建后自动开始计时。\n不写第二个参数 = 一直重复；\n写 False = 只做一次。",
+          "code": "clock = Timer(2)             # 每 2 秒，循环触发\nclock = Timer(2, once=True)  # 只触发一次",
+          "desc": "创建后自动开始计时。\n不写第二个参数 = 一直重复；\n写 once=True = 只做一次。",
           "badgeType": "module"
         },
         {
@@ -477,22 +483,16 @@
           "badgeType": "object"
         },
         {
-          "label": "Timer.start 重新计时",
-          "code": "clock.start()",
-          "desc": "开始或重新开始计时，计时起点会重置。",
+          "label": "start 开始计时",
+          "code": "clock.start()      # 开始计时\nclock.start(0.5)   # 开始计时并将间隔改成 0.5 秒",
+          "desc": "开始或重新开始计时，计时起点会重置。\n传入秒数时顺便把间隔改成新值（用于游戏越来越快）。",
           "badgeType": "object"
         },
         {
-          "label": "Timer.stop 暂停计时",
+          "label": "stop 暂停计时",
           "code": "clock.stop()",
           "desc": "暂停计时，不再触发。\n再次 clock.start() 会重新计时。",
           "badgeType": "object"
-        },
-        {
-          "label": "time_passed 每隔几秒做一次",
-          "code": "if time_passed(1):\n    print(\"过了一秒\")",
-          "desc": "每隔几秒做一件事，就用它。\n比如 time_passed(1) 就是每 1 秒做一次。\n需要暂停、重新计时、只做一次，用 Timer。",
-          "badgeType": "function"
         }
       ]
     },

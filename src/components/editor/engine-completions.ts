@@ -97,20 +97,21 @@ const spriteProperties: EngineCompletionItem[] = [
   { label: 'angle', kind: CompletionItemKind.Property, insertText: 'angle', documentation: '朝向角度（度，逆时针为正：0=右 90=上 180=左 270=下）', detail: 'float' },
   { label: 'scale', kind: CompletionItemKind.Property, insertText: 'scale', documentation: '缩放比例（百分比，默认 100）', detail: 'float' },
   { label: 'layer', kind: CompletionItemKind.Property, insertText: 'layer', documentation: '图层顺序（越大越靠前）', detail: 'int' },
+  { label: 'visible', kind: CompletionItemKind.Property, insertText: 'visible', documentation: '角色现在是不是显示着：可以读，也可以直接赋值\n\nif not bullet.visible:\n    bullet.show()\nghost.visible = False  # 等于 ghost.hide()\nghost.visible = True   # 等于 ghost.show()', detail: 'bool' },
   { label: 'hitbox_scale', kind: CompletionItemKind.Property, insertText: 'hitbox_scale', documentation: '碰撞箱大小倍率（默认 1.0）', detail: 'float' },
   { label: 'gravity', kind: CompletionItemKind.Property, insertText: 'gravity', documentation: '是否受地图重力影响（默认 True）\n\nbullet.gravity = False → 地图开了重力也不会下坠，撞墙、落地等碰撞照常\n适合做子弹、会飞的敌人；关掉后用 jump() 会一直上升不落回', detail: 'bool' },
 ]
 
 /** Timer 类 */
 const timerCompletions: EngineCompletionItem[] = [
-  { label: 'Timer', kind: CompletionItemKind.Class, insertText: 'Timer', documentation: '创建一个自动开始的计时器\n\nTimer(seconds, loop=True)\n- seconds: 间隔秒数\n- loop: True=循环，False=只触发一次\n\n需要手动控制时先 stop()，之后 start() 重新计时', detail: 'class Timer(seconds, loop=True)' },
+  { label: 'Timer', kind: CompletionItemKind.Class, insertText: 'Timer', documentation: '创建一个自动开始的计时器\n\nTimer(seconds, loop=True)\n- seconds: 间隔秒数（要大于 0）\n- loop: True=循环，False=只触发一次\n- once=True 是「只触发一次」的另一种写法\n\n只做一次：Timer(2, once=True)\n需要手动控制时先 stop()，之后 start() 重新计时', detail: 'class Timer(seconds, loop=True, once=None)' },
 ]
 
 /** Timer 方法（通过 . 触发时显示） */
 const timerMethods: EngineCompletionItem[] = [
-  { label: 'start', kind: CompletionItemKind.Method, insertText: 'start', documentation: '开始/重新开始计时（重置计时起点）', detail: 'start()' },
+  { label: 'start', kind: CompletionItemKind.Method, insertText: 'start', documentation: '开始/重新开始计时（重置计时起点）\n传入秒数时顺便改间隔：clock.start(0.5) = 改成每 0.5 秒并重新计时', detail: 'start(seconds=None)' },
   { label: 'stop', kind: CompletionItemKind.Method, insertText: 'stop', documentation: '停止计时（再次 start() 后重新计时）', detail: 'stop()' },
-  { label: 'is_timeout', kind: CompletionItemKind.Method, insertText: 'is_timeout', documentation: '时间到了返回 True；循环计时器会自动重新计时，loop=False 触发一次后停止\n计时使用游戏时间，暂停游戏时会冻结', detail: 'is_timeout() -> bool' },
+  { label: 'is_timeout', kind: CompletionItemKind.Method, insertText: 'is_timeout', documentation: '到点了吗？到点返回一次 True；循环计时器会自动重新计时，once=True 触发一次后停止\n计时使用游戏时间，暂停游戏时会冻结', detail: 'is_timeout() -> bool' },
 ]
 
 /** 全局函数 */
@@ -124,7 +125,6 @@ const globalFunctions: EngineCompletionItem[] = [
   { label: 'mouse_up', kind: CompletionItemKind.Function, insertText: 'mouse_up', documentation: '单次检测：只有在松开鼠标左键的那一帧返回 True', detail: 'mouse_up() -> bool' },
 
   // 事件
-  { label: 'time_passed', kind: CompletionItemKind.Function, insertText: 'time_passed', documentation: '每隔几秒做一件事，就用它。\n比如 time_passed(1) 就是每 1 秒做一次。\n需要暂停、重新计时、只做一次，用 Timer。\n\n用法：if time_passed(1): do_something()', detail: 'time_passed(seconds) -> bool' },
   { label: 'broadcast', kind: CompletionItemKind.Function, insertText: 'broadcast', documentation: '发送全局广播（触发所有接收该事件的回调）\n\nbroadcast("事件名")', detail: 'broadcast(event_name)' },
   { label: 'receive', kind: CompletionItemKind.Function, insertText: 'receive', documentation: '这一帧有没有收到指定广播（不需要写函数，入门写法）\n\nif receive("开始"):\n    ...\n广播发出后的下一帧返回一次 True；要写在 while True 里', detail: 'receive(event_name) -> bool' },
   { label: 'on_receive', kind: CompletionItemKind.Function, insertText: 'on_receive', documentation: '当收到广播时执行自己写的函数（进阶写法）\n\non_receive("事件名", 函数)\n函数不需要参数；注册一次，建议写在循环外。\n同一个事件重复注册会覆盖上一次，写进循环里也不会重复执行。\n入门场景可以直接用 if 角色.receive("事件名")', detail: 'on_receive(event_name, callback)' },

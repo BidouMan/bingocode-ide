@@ -1,22 +1,39 @@
-"""游戏时间与定时器：Timer、time_passed、wait。
+"""游戏时间与定时器：Timer。
 
 什么时候来这里改：暂停时计时、帧率波动导致计时不准、循环计时器。
 游戏时间 _GAME_TIME 只在物理步内累加，见 engine_state。"""
-import sys
 import engine_state as st
 
 
+def _check_seconds(seconds):
+    """校验间隔秒数（构造与 start(seconds) 共用）"""
+    value = float(seconds)
+    if value <= 0:
+        raise ValueError("计时器的秒数要大于 0")
+    return value
+
+
 class Timer:
-    def __init__(self, seconds, loop=True):
-        self._interval = float(seconds)
+    def __init__(self, seconds, loop=True, *, once=None):
+        """
+        seconds: 间隔秒数（要大于 0）
+        loop: True = 每隔 seconds 秒触发一次，False = 只触发一次
+        once: 只触发一次的更直观写法（once=True 等于 loop=False）
+        """
+        self._interval = _check_seconds(seconds)
+        if once is not None:
+            loop = not once
         self._loop = loop
         self._running = False
         self._last_time = 0.0
         # 创建即自动开始（与文档、教程写法一致）；需要手动控制就先 stop() 再 start()
         self.start()
 
-    def start(self):
-        """开始/重新开始计时（会重置计时起点）"""
+    def start(self, seconds=None):
+        """开始/重新开始计时（会重置计时起点）。
+        传入秒数时顺便把间隔改成新值：clock.start(0.5) = 改成每 0.5 秒并重新计时。"""
+        if seconds is not None:
+            self._interval = _check_seconds(seconds)
         self._running = True
         self._last_time = st._GAME_TIME
 
@@ -25,7 +42,7 @@ class Timer:
         self._running = False
 
     def is_timeout(self):
-        """时间到了返回 True；循环计时器会自动重新计时"""
+        """到点了吗？到点返回一次 True；循环计时器会自动重新计时"""
         if not self._running:
             return False
         if st._GAME_TIME - self._last_time >= self._interval:
@@ -34,26 +51,3 @@ class Timer:
                 self._running = False
             return True
         return False
-
-
-def _time_passed_impl(seconds, frame):
-    key = (id(frame.f_code), frame.f_lineno)
-    now = st._GAME_TIME
-    last = st._WAIT_TIMERS.get(key)
-    if last is None:
-        st._WAIT_TIMERS[key] = now
-        return False
-    if now - last >= seconds:
-        st._WAIT_TIMERS[key] = now
-        return True
-    return False
-
-
-def time_passed(seconds):
-    """每个调用位置独立计时：经过 N 秒后第一次返回 True，之后每隔 N 秒返回一次"""
-    return _time_passed_impl(seconds, sys._getframe(1))
-
-
-def wait(seconds):
-    """旧名字，保留兼容；等价于 time_passed(seconds)"""
-    return _time_passed_impl(seconds, sys._getframe(1))

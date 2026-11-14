@@ -224,8 +224,6 @@ _PARAM_MEANINGS = {
     ('key_down', 'key'): '按键名，如 "a" 或 "space"',
     ('key_pressed', 'key'): '按键名，如 "a" 或 "space"',
     ('key_up', 'key'): '按键名，如 "a" 或 "space"',
-    ('time_passed', 'seconds'): '秒数',
-    ('wait', 'seconds'): '秒数',
     ('broadcast', 'event_name'): '广播的名字',
     ('receive', 'event_name'): '广播的名字',
     ('on_receive', 'event_name'): '广播的名字',

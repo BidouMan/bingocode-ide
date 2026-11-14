@@ -13,7 +13,7 @@ from game_control import GameStop, _promote_event_frame, _safe_call, broadcast, 
 from input_api import _custom_input, _sync_input_frame, key_down, key_pressed, key_up, mouse, mouse_down, mouse_pressed, mouse_up
 from map_runtime import _handle_physics_collision, _process_sensor_events, load_map
 from sprite import Sprite, _resolve_click_target
-from timing import Timer, time_passed, wait
+from timing import Timer
 from user_error import report_code_errors, report_error, report_user_error
 import engine_state as st
 
@@ -191,7 +191,6 @@ def run():
     st._MOUSE_STATE["released_frame"] = False
     st._CLICK_STATE.update(press_seq=0, active_seq=-1, resolved_seq=-1, target_id=None, dispatched_seq=-1)
     st._GAME_TIME = 0.0
-    st._WAIT_TIMERS.clear()
     st._EVENT_PENDING.clear()
     st._EVENT_ACTIVE.clear()
     main_module = sys.modules["__main__"]
@@ -294,7 +293,6 @@ def start_game(project_dir=None, target_file=None):
     st._MOUSE_STATE["released"] = False
     st._MOUSE_STATE["released_frame"] = False
     st._GAME_TIME = 0.0
-    st._WAIT_TIMERS.clear()
     st._EVENT_PENDING.clear()
     st._EVENT_ACTIVE.clear()
 
@@ -324,8 +322,6 @@ def start_game(project_dir=None, target_file=None):
             "mouse_down": mouse_down,
             "mouse_pressed": mouse_pressed,
             "mouse_up": mouse_up,
-            "time_passed": time_passed,
-            "wait": wait,  # 兼容旧项目
             "load_map": load_map,
             "play_sound": play_sound,
             "stop_sound": stop_sound,

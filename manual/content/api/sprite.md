@@ -18,7 +18,7 @@ description: 角色、敌人、子弹和道具都从 Sprite 开始。本页完�
 |----------|------|
 | 创建与删除 | `Sprite(名字)`、`delete()` |
 | 位置与尺寸 | `x`、`y`、`pos`、`scale`、`angle`、`layer`、`vy` |
-| 显示与动画 | `show()`、`hide()`、`say()`、`play()`、`set_rotation_mode()` |
+| 显示与动画 | `show()`、`hide()`、`visible`、`say()`、`play()`、`set_rotation_mode()` |
 | 分组、碰撞与点击 | `add_to_group()`、`is_touch_group()`、`on_touch_group()`、`is_clicked()`、`on_clicked()` |
 | 标记与跟随 | `get_marker()`、`follow()`、`unfollow()` |
 
@@ -209,14 +209,44 @@ hero.vy = 0         # 清除垂直速度
 ```python
 enemy.hide()
 
-# 几秒后重新出现
-if time_passed(2):
-    enemy.show()
+# 2 秒后重新出现
+show_timer = Timer(2, once=True)
+while True:
+    if show_timer.is_timeout():
+        enemy.show()
 ```
 
 - 隐藏的角色不会参与碰撞检测，`is_touch()` 会返回 `False`。
 - 隐藏不会停止角色自身的持续移动、动画或跟随；需要彻底停下请把速度设为 `0`。
 - 删除请用 `delete()`，不要用 `hide()` 代替。
+
+### visible — 是否显示
+
+<div class="api-sig"><span class="badge prop">属性</span><code>hero.visible</code><span class="sig-note">读 / 写 | 默认 True</span></div>
+
+角色现在是否显示。读出来是 `True` / `False`；给它赋值 `False` 等于调用 `hide()`，赋值 `True` 等于调用 `show()`。
+
+```python
+hero.hide()
+print(hero.visible)     # False
+
+hero.visible = True     # 等于 hero.show()
+ghost.visible = False   # 等于 ghost.hide()
+```
+
+做「一闪一闪」效果时，直接切换 `visible` 最方便：
+
+```python
+ghost = Sprite("幽灵")
+blink = Timer(0.2)
+
+while True:
+    if blink.is_timeout():
+        ghost.visible = not ghost.visible
+```
+
+- `visible` 和 `show()` / `hide()` 改的是同一个状态，两种写法可以混用。
+- 隐藏只是看不见，角色仍在内存里，位置、动画、分组都保留。
 
 ### say — 头顶对话气泡
 

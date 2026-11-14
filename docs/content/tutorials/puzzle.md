@@ -44,7 +44,7 @@ for row in range(4):
 ```python
 flipped = []
 matched = []
-flip_back = Timer(0.5, False)   # 0.5 秒后把不匹配的牌翻回去
+flip_back = Timer(0.5, once=True)   # 0.5 秒后把不匹配的牌翻回去
 
 while True:
     # 时间到：两张牌翻回去

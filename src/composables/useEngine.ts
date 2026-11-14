@@ -562,7 +562,7 @@ export function useEngine() {
       // 根据模式决定如何运行
       if (runMode === 'game') {
         // ═══ 游戏模式：只把游戏模式自己的项目代码写进 code/，引擎按清单运行 ═══
-        const gameKeywords = ['run()', 'Sprite(', 'load_map(', 'key_down(', 'key_pressed(', 'key_up(', 'Timer(', 'mouse', 'time_passed(']
+        const gameKeywords = ['run()', 'Sprite(', 'load_map(', 'key_down(', 'key_pressed(', 'key_up(', 'Timer(', 'mouse']
         const codeDir = projectDir ? `${projectDir}/code` : ''
 
         // 确保 code/ 目录存在

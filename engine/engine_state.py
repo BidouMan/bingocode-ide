@@ -33,8 +33,7 @@ _PENDING_RESPONSES = []  # 监听线程→主线程的待发响应
 _USER_INPUT_QUEUE = queue.Queue()  # 用户 input() 输入队列
 
 # ---------------- 时间 / 定时器 ----------------
-_WAIT_TIMERS = {}  # key=(code_id, lineno) -> 上次触发时的游戏时间（每个调用位置独立）
-_GAME_TIME = 0.0  # 游戏时间（秒）：只在未暂停时随物理步累加，Timer / time_passed 统一使用
+_GAME_TIME = 0.0  # 游戏时间（秒）：只在未暂停时随物理步累加，Timer 统一使用
 # 固定物理步长（60Hz）与单个渲染帧最多补算的物理步数；
 # run() 与 start_game() 共用这套常量，避免两条主循环各写一份而逐渐走偏
 _PHYSICS_DT = 1.0 / 60.0

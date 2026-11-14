@@ -144,6 +144,31 @@ bullet.gravity = False  # 这个角色不受重力
 - 注意：关掉重力的角色用 `jump()` 会一直往上飞，不会自己落下来
 - 也可以在角色编辑器里取消勾选「重力」开关；代码里的设置只在本次运行有效，不会改变编辑器里的开关
 
+### visible — 是否显示
+
+```python
+hero.visible = False   # 等于 hero.hide()
+hero.visible = True    # 等于 hero.show()
+
+print(hero.visible)    # True / False
+```
+
+- 读出来是 `True`（显示中）或 `False`（已隐藏）
+- 赋值 `False` 等于调用 `hide()`，赋值 `True` 等于调用 `show()`，两种写法可以混用
+- 隐藏只是看不见，角色仍在内存里，位置、动画、分组都保留
+- 默认值：`True`
+
+做「一闪一闪」效果时最方便：
+
+```python
+ghost = Sprite("幽灵")
+blink = Timer(0.2)
+
+while True:
+    if blink.is_timeout():
+        ghost.visible = not ghost.visible
+```
+
 ## 方法
 
 ### goto — 传送到指定位置
@@ -313,7 +338,7 @@ hero.show()  # 显示
 hero.hide()  # 隐藏
 ```
 
-隐藏后精灵还在，只是看不见了，可以再 `show` 出来。
+隐藏后精灵还在，只是看不见了，可以再 `show` 出来。也可以直接改角色属性 `visible`，效果一样（见上方的「visible — 是否显示」）。
 
 ### say — 说话
 

@@ -23,11 +23,26 @@ hero.hide()
 ```python
 # 隐藏 2 秒后再显示
 hero.hide()
-show_timer = Timer(2, False)
+show_timer = Timer(2, once=True)
 
 while True:
     if show_timer.is_timeout():
         hero.show()
+```
+
+### visible — 是否显示
+
+`visible` 是角色属性，可以读也可以直接赋值：`hero.visible = False` 等于 `hero.hide()`，`hero.visible = True` 等于 `hero.show()`。完整说明见 [Sprite 属性](./sprite.md) 的「visible — 是否显示」。
+
+做「一闪一闪」效果时最方便：
+
+```python
+ghost = Sprite("幽灵")
+blink = Timer(0.2)     # 每 0.2 秒切换一次
+
+while True:
+    if blink.is_timeout():
+        ghost.visible = not ghost.visible
 ```
 
 ## 说话气泡
@@ -47,7 +62,7 @@ hero.say("得分+1", 2)    # 2 秒后消失
 ```python
 # 角色对话：第一句显示 3 秒后再显示第二句
 hero.say("欢迎来到我的游戏！", 3)
-next_line = Timer(3, False)
+next_line = Timer(3, once=True)
 
 while True:
     if next_line.is_timeout():

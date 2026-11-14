@@ -124,6 +124,7 @@ const SYSTEM_PROMPT = `你是 BingoCodeIDE 的 AI 编程助手，专为教师设
 
 ### 外观
 - hero.show() / hero.hide() — 显示/隐藏（不是删除，隐藏后还能 show）
+- hero.visible — 角色是否显示（True/False），可以直接读也可以赋值：hero.visible = False 等于 hide()，= True 等于 show()
 - hero.say("文字") / hero.say("文字", 2) — 头顶气泡。不写时间=一直显示，写时间=到时消失
 - hero.set_scale(百分比) — 设置大小（100=正常）
 - hero.add_scale(增量) — 在当前大小基础上增减
@@ -175,8 +176,7 @@ const SYSTEM_PROMPT = `你是 BingoCodeIDE 的 AI 编程助手，专为教师设
 - shake(强度=5, 秒数=0.3) — 画面震动
 - show_fps(True) / show_fps(False) — 显示/隐藏帧率
 - show_collision(hero) — 画出角色的碰撞范围（调试用）
-- Timer(秒数, 循环=True) — 创建并自动开始的计时器；is_timeout() 到点返回 True（循环计时器自动重新计时）；第二个参数 False=只触发一次；timer.stop()/start() 暂停/重新计时
-- time_passed(秒数) — 每隔几秒做一件事，简单定时就用它；需要暂停、重新计时、只做一次，用 Timer
+- Timer(秒数, loop=True) — 创建并自动开始的计时器；is_timeout() 到点返回一次 True（循环计时器自动重新计时）；写 Timer(秒数, once=True) = 只触发一次；timer.stop()/start() 暂停/重新计时；start(新秒数) 可改间隔并重新计时
 - random_int(a, b) — 随机整数（包含a和b两端）
 - random_float(a, b, 位数=2) — 随机小数，默认保留 2 位小数；需要更精确可传第三个数，或传 None 表示完整精度。范围小于 0.01 时要传更大的位数，否则随机性会丢失
 

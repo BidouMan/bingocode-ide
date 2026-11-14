@@ -27,10 +27,10 @@ def _make_yield() -> ast.Expr:
 
 
 # 循环里出现这些「增量 / 按时间」动作时，学生想看到过程，循环才逐帧让出：
-# 增量移动、逐步显示（say）、按时间播放动画（play）、等待
+# 增量移动、逐步显示（say）、按时间播放动画（play）
 _STEP_CALLS = {
     "move", "add_x", "add_y", "add_scale", "edge_bounce",
-    "say", "play", "wait", "time_passed",
+    "say", "play",
 }
 # 增量赋值（s.x += 5）同上；绝对赋值（s.x = 30 / goto）算「一次性摆好位置」，
 # 批量创建角色后摆位不应该被拖成逐帧出现

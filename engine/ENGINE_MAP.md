@@ -64,7 +64,7 @@ bingo_engine.py            门面：sys.path 引导 + stdout 无缓冲 + 重导�
 | `markers.py` | ~275 | 地图标记与挂点查询、`raycast` | 标记取不到、射线打不中 |
 | `camera.py` | ~185 | `camera_follow`、跟随目标解析、每帧更新合并发送 | 镜头抖动、边界限制 |
 | `input_api.py` | ~175 | `mouse`、`key_*`、`mouse_*`、`input()`、监听线程 | 按键漏帧、鼠标坐标 |
-| `timing.py` | ~60 | `Timer`、`time_passed`、`wait` | 暂停时计时、计时不准 |
+| `timing.py` | ~50 | `Timer`（`once=` 只触发一次） | 暂停时计时、计时不准 |
 | `game_control.py` | ~122 | 暂停/继续/停止、`broadcast/receive`、`GameStop`、`_safe_call` | 广播时序、停止无效 |
 | `audio.py` | ~65 | `play_sound`/`stop_sound`/路径解析 | 音效找不到、循环播放 |
 | `effects.py` | ~51 | `show_text`/`shake`/`random_*`/`show_collision` | 文字、震动、随机数 |
@@ -81,7 +81,7 @@ bingo_engine.py            门面：sys.path 引导 + stdout 无缓冲 + 重导�
 | API | 文件 |
 | --- | --- |
 | `Sprite` | `sprite.py` |
-| `Timer`, `time_passed`, `wait` | `timing.py` |
+| `Timer` | `timing.py` |
 | `run`, `start_game`, `register_generator`, `unregister_generator` | `game_loop.py` |
 | `key_down`, `key_pressed`, `key_up` | `input_api.py` |
 | `mouse`, `mouse_down`, `mouse_pressed`, `mouse_up` | `input_api.py` |

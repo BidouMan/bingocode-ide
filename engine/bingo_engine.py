@@ -81,7 +81,7 @@ from input_api import (  # noqa: E402
 from map_runtime import load_map  # noqa: E402
 from markers import get_marker, get_markers, raycast  # noqa: E402
 from sprite import Sprite  # noqa: E402
-from timing import Timer, time_passed, wait  # noqa: E402
+from timing import Timer  # noqa: E402
 
 __all__ = [
     "Sprite",
@@ -90,8 +90,6 @@ __all__ = [
     "key_down",
     "key_pressed",
     "key_up",
-    "time_passed",
-    "wait",  # 兼容旧项目，文档与补全中不再展示
     "broadcast",
     "receive",
     "on_receive",

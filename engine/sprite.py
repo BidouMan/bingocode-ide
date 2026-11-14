@@ -757,6 +757,20 @@ class Sprite(SpritePhysicsMixin, SpriteAssetsMixin, SpriteAnimationMixin):
         self._send_command("UPDATE", {"id": self.id, "visible": visible})
 
 
+    @property
+    def visible(self):
+        """角色是否显示：读出来是 True / False，也可以直接赋值"""
+        return self._visible
+
+
+    @visible.setter
+    def visible(self, value):
+        """hero.visible = False 等于 hero.hide()，= True 等于 hero.show()"""
+        if self._is_deleted:
+            return
+        self._apply_visible(bool(value))
+
+
     def show(self):
         """显示角色"""
         if self._is_deleted:

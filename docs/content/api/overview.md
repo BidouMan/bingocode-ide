@@ -16,6 +16,7 @@
 | `layer` | 图层顺序，越大越靠前，可读可写 |
 | `vy` | 垂直速度，正数向上、负数向下，可读可写 |
 | `gravity` | 是否受地图重力影响，默认 True；设为 False 可做子弹、会飞的敌人 |
+| `visible` | 是否显示，可读可写；`hero.visible = False` 等于 `hide()`，默认 True |
 | `hitbox_scale` | 碰撞箱大小倍率，默认 1.0 |
 | `delete()` | 彻底删除（画面、物理、内存、分组一起移除） |
 
@@ -114,14 +115,12 @@
 | `stop()` | 结束游戏，退出主循环 |
 | `start_game()` / `register_generator()` | 生成器调度写法：自动发现并运行项目脚本（进阶） |
 | `stop_game()` / `GameStop` | 生成器写法中抛出异常，中断当前生成器 |
-| `wait(秒)` | 等待一段时间（生成器里用） |
 
 ## 时间
 
 | 功能 | 说明与用法 |
 |------|-----------|
-| `time_passed(秒)` | 每隔几秒返回一次 True，用来做定时事件：`if time_passed(1): ...` |
-| `Timer(秒, loop=True)` | 计时器对象，方法 `start()` / `stop()` / `is_timeout()`；用游戏时间，暂停游戏时会冻结 |
+| `Timer(秒, once=True)` | 计时器对象，方法 `start(秒数=None)` / `stop()` / `is_timeout()`；不写 `once` 就每 N 秒触发一次，`once=True` 只触发一次；`start(新秒数)` 可改间隔并重新计时；用游戏时间，暂停游戏时会冻结 |
 
 ## 声音
 
