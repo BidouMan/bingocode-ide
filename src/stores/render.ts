@@ -39,6 +39,8 @@ export interface DrawTextData {
   text: string
   x: number
   y: number
+  align: 'left' | 'center' | 'right'
+  visible: boolean
 }
 
 export interface HitboxData {
@@ -460,12 +462,12 @@ export const useRenderStore = defineStore('render', () => {
     }
   }
 
-  function setDrawText(id: string, text: string, x: number, y: number) {
-    if (!text) {
-      drawTexts.value.delete(id)
-      return
-    }
-    drawTexts.value.set(id, { id, text, x, y })
+  function setDrawText(data: DrawTextData) {
+    drawTexts.value.set(data.id, { ...data })
+  }
+
+  function removeDrawText(id: string) {
+    drawTexts.value.delete(id)
   }
 
   function setHitbox(spriteId: string, rect: number[] | null) {
@@ -515,6 +517,7 @@ export const useRenderStore = defineStore('render', () => {
     getShakeOffset,
     setSayText,
     setDrawText,
+    removeDrawText,
     setHitbox,
     removeHitbox,
     resetTextureLoading,

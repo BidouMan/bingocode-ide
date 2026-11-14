@@ -4,31 +4,60 @@
 
 ## 显示文字
 
-### show_text — 在画面上显示文字
+### Text — 创建独立文字对象
 
 ```python
-show_text(100, 50, "得分：", score)
+title = Text(320, 240, "游戏结束")
 ```
 
-在画面指定位置显示文字。多个参数会自动拼接。
+每次创建都会得到一条独立的文字，可以单独修改内容、移动、隐藏或删除。坐标与角色一致：画面左下角为原点，y 越大越靠上。
 
-| 参数 | 类型 | 说明 |
-|------|------|------|
-| `x` | 数字 | x 坐标 |
-| `y` | 数字 | y 坐标 |
-| `...args` | 任意 | 要显示的内容，会自动转为字符串并拼接 |
+| 参数 | 类型 | 默认值 | 说明 |
+|------|------|--------|------|
+| `x` | 数字 | 必填 | 水平位置，代表哪个点由 `align` 决定 |
+| `y` | 数字 | 必填 | 垂直位置 |
+| `text` | 任意 | 必填 | 要显示的内容，会自动转为字符串 |
+| `align` | 字符串 | `"center"` | 水平对齐方式：`"left"` / `"center"` / `"right"` |
+
+默认不写 `align` 就是水平居中，`x` 表示文字的中心线，不需要自己计算文字宽度：
 
 ```python
-# 显示分数
+title = Text(320, 240, "游戏结束")                 # 居中
+score_text = Text(10, 450, "得分：0", align="left") # 左对齐
+level_text = Text(630, 450, "关卡：1", align="right") # 右对齐
+```
+
+### 修改文字内容和位置
+
+动态内容推荐使用 Python 的 f 字符串。变量变化后重新给 `.text` 赋值，文字宽度变化时也会按照当前对齐方式自动重新定位：
+
+```python
 score = 0
-show_text(10, 10, "得分：", score)
+score_text = Text(10, 450, f"得分：{score}", align="left")
 
-# 显示多个信息
-show_text(10, 30, "生命：", lives, "  关卡：", level)
+score += 10
+score_text.text = f"得分：{score}"
+score_text.x = 20
+score_text.y = 440
+```
 
-# 拼接字符串
-name = "小明"
-show_text(100, 50, "玩家：", name)
+### 文字属性和方法
+
+| 属性或方法 | 说明 |
+|------|------|
+| `.text` | 读取或修改文字内容 |
+| `.x` / `.y` | 读取或修改位置 |
+| `.align` | 读取或修改水平对齐方式 |
+| `.visible` | 是否显示，可直接赋 `True` / `False` |
+| `.show()` | 显示文字 |
+| `.hide()` | 隐藏文字，之后还能重新显示 |
+| `.delete()` | 彻底删除文字 |
+
+```python
+title.hide()          # 暂时隐藏
+title.show()          # 重新显示
+title.visible = False # 与 hide() 相同
+title.delete()        # 不再需要时彻底删除
 ```
 
 ## 屏幕效果
@@ -113,6 +142,7 @@ f = random_float(0, 1, None)  # 完整精度
 ```python
 hero = Sprite("玩家")
 score = 0
+score_text = Text(10, 10, f"得分：{score}", align="left")
 
 while True:
     # 玩家移动
@@ -126,7 +156,7 @@ while True:
         hero.stop_jump()
 
     # 显示得分
-    show_text(10, 10, "得分：", score)
+    score_text.text = f"得分：{score}"
 
     # 碰到敌人就震动并扣分
     if hero.is_touch_group("enemies"):

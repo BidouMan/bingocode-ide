@@ -57,6 +57,7 @@ enemy_timer = Timer(1.5)
 score_timer = Timer(5)
 greet_timer = Timer(1)
 score = 0
+score_text = Text(10, 10, f"得分：{score}", align="left")
 
 while True:
     if key_down("left"):
@@ -73,7 +74,7 @@ while True:
     # 每 5 秒加 10 分
     if score_timer.is_timeout():
         score += 10
-        show_text(10, 10, "得分：", score)
+        score_text.text = f"得分：{score}"
 
     # 每隔 1 秒打一次招呼
     if greet_timer.is_timeout():

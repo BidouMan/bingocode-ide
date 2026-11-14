@@ -114,6 +114,27 @@ const timerMethods: EngineCompletionItem[] = [
   { label: 'is_timeout', kind: CompletionItemKind.Method, insertText: 'is_timeout', documentation: '到点了吗？到点返回一次 True；循环计时器会自动重新计时，once=True 触发一次后停止\n计时使用游戏时间，暂停游戏时会冻结', detail: 'is_timeout() -> bool' },
 ]
 
+/** Text 类 */
+const textCompletions: EngineCompletionItem[] = [
+  { label: 'Text', kind: CompletionItemKind.Class, insertText: 'Text', documentation: '创建一条可以独立控制的文字，默认水平居中\n\nText(x, y, text, align="center")\n- align="center"：x 是文字中心（默认）\n- align="left"：x 是文字左边缘\n- align="right"：x 是文字右边缘\n\nscore_text = Text(10, 10, f"得分：{score}", align="left")', detail: 'class Text(x, y, text, align="center")' },
+]
+
+/** Text 方法（通过 . 触发时显示） */
+const textMethods: EngineCompletionItem[] = [
+  { label: 'show', kind: CompletionItemKind.Method, insertText: 'show', documentation: '显示文字', detail: 'show()' },
+  { label: 'hide', kind: CompletionItemKind.Method, insertText: 'hide', documentation: '隐藏文字，之后还可以重新显示', detail: 'hide()' },
+  { label: 'delete', kind: CompletionItemKind.Method, insertText: 'delete', documentation: '彻底删除这条文字', detail: 'delete()' },
+]
+
+/** Text 属性（通过 . 触发时显示） */
+const textProperties: EngineCompletionItem[] = [
+  { label: 'text', kind: CompletionItemKind.Property, insertText: 'text', documentation: '文字内容，可以直接读取或赋值\n动态内容推荐使用 f 字符串：\nscore_text.text = f"得分：{score}"', detail: 'str' },
+  { label: 'x', kind: CompletionItemKind.Property, insertText: 'x', documentation: '水平位置，具体代表左边缘、中心还是右边缘由 align 决定', detail: 'float' },
+  { label: 'y', kind: CompletionItemKind.Property, insertText: 'y', documentation: '垂直位置（正数向上，画面左下角为 0）', detail: 'float' },
+  { label: 'align', kind: CompletionItemKind.Property, insertText: 'align', documentation: '水平对齐方式："left" / "center" / "right"，默认 "center"', detail: 'str' },
+  { label: 'visible', kind: CompletionItemKind.Property, insertText: 'visible', documentation: '文字是否显示，可以直接赋值\ntitle.visible = False  # 等于 title.hide()\ntitle.visible = True   # 等于 title.show()', detail: 'bool' },
+]
+
 /** 全局函数 */
 const globalFunctions: EngineCompletionItem[] = [
   // 输入
@@ -141,7 +162,6 @@ const globalFunctions: EngineCompletionItem[] = [
   // 渲染
   { label: 'show_fps', kind: CompletionItemKind.Function, insertText: 'show_fps', documentation: '显示/隐藏帧率计数器\n\nshow_fps() → 显示\nshow_fps(False) → 隐藏', detail: 'show_fps(visible=True)' },
   { label: 'show_collision', kind: CompletionItemKind.Function, insertText: 'show_collision', documentation: '显示精灵的碰撞箱可视化', detail: 'show_collision(sprite)' },
-  { label: 'show_text', kind: CompletionItemKind.Function, insertText: 'show_text', documentation: '在屏幕指定位置显示文字（多个参数自动拼接）\n\nshow_text(100, 50, "分数:", score)', detail: 'show_text(x, y, *args)' },
   { label: 'shake', kind: CompletionItemKind.Function, insertText: 'shake', documentation: '屏幕震动效果\n\nshake(intensity=5, duration=0.3)', detail: 'shake(intensity=5, duration=0.3)' },
 
   // 音频
@@ -183,6 +203,7 @@ const mouseProperties: EngineCompletionItem[] = [
 export const allEngineCompletions: EngineCompletionItem[] = [
   ...spriteMethods,
   ...spriteProperties,
+  ...textCompletions,
   ...timerCompletions,
   ...globalFunctions,
   ...globalObjects,
@@ -192,6 +213,8 @@ export const allEngineCompletions: EngineCompletionItem[] = [
 export const dotCompletions: Record<string, EngineCompletionItem[]> = {
   // Sprite 实例的方法 + 属性（不包含 Sprite 类本身）
   sprite: [...spriteMethods.filter(c => c.label !== 'Sprite'), ...spriteProperties],
+  // Text 实例的方法 + 属性
+  text: [...textMethods, ...textProperties],
   // Timer 实例的方法
   timer: timerMethods,
   // mouse 对象的属性

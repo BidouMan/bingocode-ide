@@ -573,10 +573,10 @@
       "color": "#FF8C1A",
       "funcs": [
         {
-          "label": "show_text 显示文字",
-          "code": "show_text(100, 50, \"得分：\", score)",
-          "desc": "在画面指定位置显示文字。所有参数会自动拼在一起。比如 show_text(100, 50, \"得分：\", score) 就会在 (100, 50) 的位置显示\"得分：XX\"。",
-          "badgeType": "function"
+          "label": "Text 创建文字",
+          "code": "title = Text(320, 240, \"游戏结束\")\nscore_text = Text(10, 10, f\"得分：{score}\", align=\"left\")\nscore_text.text = f\"得分：{score}\"",
+          "desc": "创建一条可以独立控制的文字，默认以 x 为中心水平显示。align 可设为 left / center / right。修改 .text 更新内容，.show() / .hide() 显示或隐藏，.delete() 删除。",
+          "badgeType": "module"
         },
         {
           "label": "show_fps 显示帧率",

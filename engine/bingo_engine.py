@@ -50,7 +50,7 @@ import timing  # noqa: E402,F401
 # ---------------- 公共 API 重新导出 ----------------
 from audio import play_sound, stop_sound  # noqa: E402
 from camera import camera_follow  # noqa: E402
-from effects import random_float, random_int, shake, show_collision, show_text  # noqa: E402
+from effects import Text, random_float, random_int, shake, show_collision  # noqa: E402
 from game_control import (  # noqa: E402
     GameStop,
     broadcast,
@@ -85,6 +85,7 @@ from timing import Timer  # noqa: E402
 
 __all__ = [
     "Sprite",
+    "Text",
     "Timer",
     "run",
     "key_down",
@@ -111,7 +112,6 @@ __all__ = [
     "show_collision",
     "random_int",
     "random_float",
-    "show_text",
     "stop_sound",
     "shake",
     "start_game",

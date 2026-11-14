@@ -8,7 +8,7 @@ import sys
 import time
 from audio import play_sound, stop_sound
 from camera import _flush_frame_updates, _update_camera_follow, _update_follows, camera_follow
-from effects import random_float, random_int, shake, show_collision, show_text
+from effects import Text, random_float, random_int, shake, show_collision
 from game_control import GameStop, _promote_event_frame, _safe_call, broadcast, is_paused, on_receive, pause, receive, resume, show_fps, stop_game
 from input_api import _custom_input, _sync_input_frame, key_down, key_pressed, key_up, mouse, mouse_down, mouse_pressed, mouse_up
 from map_runtime import _handle_physics_collision, _process_sensor_events, load_map
@@ -313,6 +313,7 @@ def start_game(project_dir=None, target_file=None):
         exec_globals = {
             "__name__": "__main__",
             "Sprite": Sprite,
+            "Text": Text,
             "Timer": Timer,
             "input": _custom_input,
             "key_down": key_down,
@@ -325,7 +326,6 @@ def start_game(project_dir=None, target_file=None):
             "load_map": load_map,
             "play_sound": play_sound,
             "stop_sound": stop_sound,
-            "show_text": show_text,
             "shake": shake,
             "camera_follow": camera_follow,
             "show_fps": show_fps,

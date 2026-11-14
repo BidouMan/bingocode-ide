@@ -179,14 +179,17 @@ while True:
 
 ## 调参时怎么看效果
 
-用 `show_text` 把计数值打在屏幕上，边跑边看，比猜更靠谱：
+用 `Text` 把计数值打在屏幕上，边跑边看，比猜更靠谱：
 
 ```python
+buffer_text = Text(10, 10, f"buffer: {buffer}", align="left")
+coyote_text = Text(10, 30, f"coyote: {coyote}", align="left")
+
 while True:
     # ...前面的倒计时逻辑...
 
-    show_text(10, 10, "buffer: ", buffer)
-    show_text(10, 30, "coyote: ", coyote)
+    buffer_text.text = f"buffer: {buffer}"
+    coyote_text.text = f"coyote: {coyote}"
 ```
 
 ## 为什么不能配 smart_jump

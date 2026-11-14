@@ -164,7 +164,19 @@ export interface StopSoundCommand extends EngineCommand {
 
 export interface DrawTextCommand extends EngineCommand {
   type: 'DRAW_TEXT'
-  data: { id: string; text: string; x: number; y: number }
+  data: {
+    id: string
+    text: string
+    x: number
+    y: number
+    align: 'left' | 'center' | 'right'
+    visible: boolean
+  }
+}
+
+export interface DeleteTextCommand extends EngineCommand {
+  type: 'DELETE_TEXT'
+  data: { id: string }
 }
 
 export interface ScreenShakeCommand extends EngineCommand {
@@ -221,6 +233,7 @@ export type AnyEngineCommand =
   | PlaySoundCommand
   | StopSoundCommand
   | DrawTextCommand
+  | DeleteTextCommand
   | ScreenShakeCommand
   | FpsUpdateCommand
   | PerfStatsCommand

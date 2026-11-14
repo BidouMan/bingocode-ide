@@ -67,7 +67,7 @@ bingo_engine.py            门面：sys.path 引导 + stdout 无缓冲 + 重导�
 | `timing.py` | ~50 | `Timer`（`once=` 只触发一次） | 暂停时计时、计时不准 |
 | `game_control.py` | ~122 | 暂停/继续/停止、`broadcast/receive`、`GameStop`、`_safe_call` | 广播时序、停止无效 |
 | `audio.py` | ~65 | `play_sound`/`stop_sound`/路径解析 | 音效找不到、循环播放 |
-| `effects.py` | ~51 | `show_text`/`shake`/`random_*`/`show_collision` | 文字、震动、随机数 |
+| `effects.py` | ~140 | `Text`/`shake`/`random_*`/`show_collision` | 文字对象、震动、随机数 |
 | `collision_geometry.py` | ~430 | 多边形三角化、MTV、图片内容框、可玩边界 | 纯几何 bug（可单测） |
 | `engine_state.py` | ~80 | 共享可变状态（唯一存放处） | 新增跨模块状态 |
 | `script_runner.py` | ~140 | 发现项目 `.py`、语法检查、逐文件 `compile()`（保留原始行号） | 运行清单、语法错误收集 |
@@ -81,6 +81,7 @@ bingo_engine.py            门面：sys.path 引导 + stdout 无缓冲 + 重导�
 | API | 文件 |
 | --- | --- |
 | `Sprite` | `sprite.py` |
+| `Text` | `effects.py` |
 | `Timer` | `timing.py` |
 | `run`, `start_game`, `register_generator`, `unregister_generator` | `game_loop.py` |
 | `key_down`, `key_pressed`, `key_up` | `input_api.py` |
@@ -91,7 +92,7 @@ bingo_engine.py            门面：sys.path 引导 + stdout 无缓冲 + 重导�
 | `get_marker`, `get_markers`, `raycast` | `markers.py` |
 | `camera_follow` | `camera.py` |
 | `play_sound`, `stop_sound` | `audio.py` |
-| `show_text`, `show_collision`, `shake`, `random_int`, `random_float` | `effects.py` |
+| `show_collision`, `shake`, `random_int`, `random_float` | `effects.py` |
 
 > 注意：`start_game()` 里的 `exec_globals`（用户脚本可见的名字）也是手工维护的一张表，
 > 新增公共 API 时**两处都要加**：`bingo_engine.py` 的 `__all__` + `game_loop.py` 的 `exec_globals`。

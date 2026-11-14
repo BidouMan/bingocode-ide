@@ -733,16 +733,19 @@ function syncDrawTexts() {
         text: data.text,
         style: { fill: 0xffffff, fontSize: 16, fontFamily: 'Arial', stroke: { color: 0x000000, width: 2 } },
       })
-      // 引擎坐标原点在左下角：文字以左下角为锚点，y 越大越靠上，贴着底边也不会被裁掉
-      textObj.anchor.set(0, 1)
       textObj.zIndex = 2
       uiContainer.addChild(textObj)
       drawTextDisplayObjects.set(id, textObj)
     }
     // 脏检查：只在文本变化时设置
     if (textObj.text !== data.text) textObj.text = data.text
+    if (textObj.style.align !== data.align) textObj.style.align = data.align
+    // 用户坐标的 y 轴向上，因此垂直锚点固定在底边；水平锚点跟随对齐方式
+    const anchorX = data.align === 'left' ? 0 : data.align === 'right' ? 1 : 0.5
+    textObj.anchor.set(anchorX, 1)
     textObj.x = data.x
     textObj.y = data.y
+    textObj.visible = data.visible
   }
 }
 

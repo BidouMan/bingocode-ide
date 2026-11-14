@@ -76,6 +76,8 @@ while True:
 
 ```python
 # 生成金币
+score = 0
+score_text = Text(10, 10, f"得分：{score}", align="left")
 coin_timer = Timer(2)
 
 while True:
@@ -92,8 +94,8 @@ while True:
     if hit:
         hit.delete()
         score += 10
+        score_text.text = f"得分：{score}"
         play_sound("coin")
-        show_text(10, 10, "得分：", score)
 ```
 
 ## 步骤 4：碰撞检测
@@ -119,6 +121,7 @@ load_map("平台关卡")
 camera_follow(hero)
 
 score = 0
+score_text = Text(10, 10, f"得分：{score}", align="left")
 enemy_timer = Timer(3)
 coin_timer = Timer(2)
 
@@ -166,7 +169,7 @@ while True:
         shake(8, 0.3)
     
     # 显示分数
-    show_text(10, 10, "得分：", score)
+    score_text.text = f"得分：{score}"
 ```
 
 ## 进阶功能

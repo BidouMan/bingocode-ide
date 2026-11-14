@@ -129,11 +129,12 @@ while True:
 ```python
 game_time = 60  # 60秒限时
 clock = Timer(1)
+time_text = Text(300, 10, f"时间：{game_time}")
 
 while True:
     if clock.is_timeout():
         game_time -= 1
-        show_text(300, 10, "时间：", game_time)
+        time_text.text = f"时间：{game_time}"
         
         if game_time <= 0:
             stop()

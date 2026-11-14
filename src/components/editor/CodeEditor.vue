@@ -324,17 +324,18 @@ async function initMonaco() {
       if (dotMatch) {
         const varName = dotMatch[1].toLowerCase()
         if (editorStore.isGameMode) {
-          // 游戏模式：优先匹配已知对象名；否则按代码里的 `变量 = Timer(...)` 推断
+          // 游戏模式：优先匹配已知对象名；否则按代码里的 `变量 = Timer/Text(...)` 推断
           let methods = dotCompletions[varName]
           if (!methods) {
-            const timerVars = new Set<string>()
-            const timerAssignRe = /^\s*([A-Za-z_\u4e00-\u9fa5][\w\u4e00-\u9fa5]*)\s*=\s*Timer\s*\(/gm
+            const instanceTypes = new Map<string, string>()
+            const instanceAssignRe = /^\s*([A-Za-z_\u4e00-\u9fa5][\w\u4e00-\u9fa5]*)\s*=\s*(Timer|Text)\s*\(/gm
             let match: RegExpExecArray | null
             const fullText = model.getValue()
-            while ((match = timerAssignRe.exec(fullText)) !== null) {
-              timerVars.add(match[1].toLowerCase())
+            while ((match = instanceAssignRe.exec(fullText)) !== null) {
+              instanceTypes.set(match[1].toLowerCase(), match[2].toLowerCase())
             }
-            methods = timerVars.has(varName) ? dotCompletions.timer : spriteDotDefault
+            const instanceType = instanceTypes.get(varName)
+            methods = (instanceType && dotCompletions[instanceType]) || spriteDotDefault
           }
           return { suggestions: methods.map(item => ({ ...item, range })), incomplete: true }
         } else {

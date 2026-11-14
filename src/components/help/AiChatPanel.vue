@@ -172,7 +172,7 @@ const SYSTEM_PROMPT = `你是 BingoCodeIDE 的 AI 编程助手，专为教师设
 - map.get_markers("类型名") — 按类型取一组标记（列表），可直接 for 遍历；不传类型返回全部标记
 
 ### 工具
-- show_text(x, y, 内容...) — 在(x,y)位置显示文字，多个参数自动拼接为字符串
+- Text(x, y, 内容, align="center") — 创建独立文字对象，默认水平居中；align 可设 "left" / "center" / "right"。用 text.x / text.y / text.text / text.align / text.visible 修改状态，text.show() / text.hide() 显示或隐藏，text.delete() 删除。动态内容推荐 f 字符串：score_text.text = f"得分：{score}"
 - shake(强度=5, 秒数=0.3) — 画面震动
 - show_fps(True) / show_fps(False) — 显示/隐藏帧率
 - show_collision(hero) — 画出角色的碰撞范围（调试用）

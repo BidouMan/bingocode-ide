@@ -99,6 +99,7 @@ hero = Sprite("玩家")
 hero.goto(320, 420)
 
 score = 0
+score_text = Text(10, 10, f"得分：{score}", align="left")
 shoot_timer = Timer(0.3)
 enemy_timer = Timer(1.5)
 
@@ -150,7 +151,7 @@ while True:
         stop()
     
     # 显示分数
-    show_text(10, 10, "得分：", score)
+    score_text.text = f"得分：{score}"
 ```
 
 ## 进阶功能

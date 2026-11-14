@@ -1,9 +1,9 @@
-"""屏幕表现类 API：show_text、shake、random_int、random_float、show_collision。
+"""屏幕表现类 API：Text、shake、random_int、random_float、show_collision。
 
-什么时候来这里改：文字显示、屏幕震动、随机数、显示碰撞盒。"""
+什么时候来这里改：文字对象、屏幕震动、随机数、显示碰撞盒。"""
 import json
 import random
-from models.coords import to_world_x, to_world_y
+from models.coords import to_user_x, to_user_y, to_world_x, to_world_y
 from sprite import Sprite
 
 
@@ -31,20 +31,109 @@ def shake(intensity=5, duration=0.3):
     print(json.dumps(packet))
 
 
-def show_text(x, y, *args):
-    """在屏幕指定位置显示文字，参数自动拼接为字符串
-    show_text(100, 50, "分数:", score)
-    坐标与角色一致：原点在舞台/地图左下角，y 越大越靠上。
-    """
-    text = "".join(str(a) for a in args)
-    # 用户坐标 → 世界坐标（前端渲染用的是左上原点、y 向下）
-    wx = to_world_x(x)
-    wy = to_world_y(y)
-    packet = {
-        "type": "DRAW_TEXT",
-        "data": {"id": f"text_{wx}_{wy}", "text": text, "x": wx, "y": wy},
-    }
-    print(json.dumps(packet))
+class Text:
+    """游戏画面中的一条独立文字，默认以 x 为中心水平显示。"""
+
+    def __init__(self, x, y, text, align="center"):
+        self.id = f"text_{id(self)}"
+        self._x = to_world_x(x)
+        self._y = to_world_y(y)
+        self._text = str(text)
+        self._align = self._check_align(align)
+        self._visible = True
+        self._is_deleted = False
+        self._sync()
+
+    @staticmethod
+    def _check_align(value):
+        if value not in ("left", "center", "right"):
+            raise ValueError('align 只能是 "left"、"center" 或 "right"')
+        return value
+
+    def _sync(self):
+        """把完整状态发给前端，属性修改都走同一个入口"""
+        packet = {
+            "type": "DRAW_TEXT",
+            "data": {
+                "id": self.id,
+                "text": self._text,
+                "x": self._x,
+                "y": self._y,
+                "align": self._align,
+                "visible": self._visible,
+            },
+        }
+        print(json.dumps(packet))
+
+    @property
+    def text(self):
+        return self._text
+
+    @text.setter
+    def text(self, value):
+        if self._is_deleted:
+            return
+        self._text = str(value)
+        self._sync()
+
+    @property
+    def x(self):
+        return to_user_x(self._x)
+
+    @x.setter
+    def x(self, value):
+        if self._is_deleted:
+            return
+        self._x = to_world_x(value)
+        self._sync()
+
+    @property
+    def y(self):
+        return to_user_y(self._y)
+
+    @y.setter
+    def y(self, value):
+        if self._is_deleted:
+            return
+        self._y = to_world_y(value)
+        self._sync()
+
+    @property
+    def align(self):
+        return self._align
+
+    @align.setter
+    def align(self, value):
+        if self._is_deleted:
+            return
+        self._align = self._check_align(value)
+        self._sync()
+
+    @property
+    def visible(self):
+        return self._visible
+
+    @visible.setter
+    def visible(self, value):
+        if self._is_deleted:
+            return
+        self._visible = bool(value)
+        self._sync()
+
+    def show(self):
+        """显示文字"""
+        self.visible = True
+
+    def hide(self):
+        """隐藏文字，之后还可以重新显示"""
+        self.visible = False
+
+    def delete(self):
+        """彻底删除文字"""
+        if self._is_deleted:
+            return
+        self._is_deleted = True
+        print(json.dumps({"type": "DELETE_TEXT", "data": {"id": self.id}}))
 
 
 def show_collision(sprite):

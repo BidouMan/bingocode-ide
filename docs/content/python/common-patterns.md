@@ -8,6 +8,7 @@
 
 ```python
 score = 0
+score_text = Text(10, 10, f"得分：{score}", align="left")
 
 while True:
     # 收集金币时加分
@@ -15,9 +16,7 @@ while True:
         hit = hero.is_touch_group("coins")
         hit.delete()
         score += 10
-    
-    # 显示分数
-    show_text(10, 10, "得分：", score)
+        score_text.text = f"得分：{score}"
 ```
 
 ## 状态机模式
