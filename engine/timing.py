@@ -2,13 +2,22 @@
 
 什么时候来这里改：暂停时计时、帧率波动导致计时不准、循环计时器。
 游戏时间 _GAME_TIME 只在物理步内累加，见 engine_state。"""
+import math
+
 import engine_state as st
 
 
 def _check_seconds(seconds):
-    """校验间隔秒数（构造与 start(seconds) 共用）"""
-    value = float(seconds)
-    if value <= 0:
+    """校验间隔秒数（构造与 start(seconds) 共用）。
+
+    统一成中文提示：先转浮点数挡掉 None、列表这类非数字；再拒绝 nan / inf
+    这类「不会报错、却让计时器永远不触发」的值——这种静默失效最难查。
+    """
+    try:
+        value = float(seconds)
+    except (TypeError, ValueError):
+        raise ValueError("计时器的秒数要填一个数字（要大于 0）")
+    if not math.isfinite(value) or value <= 0:
         raise ValueError("计时器的秒数要大于 0")
     return value
 
