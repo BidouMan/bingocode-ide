@@ -133,9 +133,9 @@
 
 | 功能 | 说明与用法 |
 |------|-----------|
-| `load_map(名字)` | 加载并显示地图（`assets/maps/` 下的 `.bgm` 地图包） |
-| `map.get_marker(名字)` / `map.get_markers(类型)` | 读取地图编辑器里放的标记；找不到返回 None |
-| `map.is_solid(x, y)` | 某个用户坐标点是否实心（感应不算；单向碰撞也算） |
+| `load_map(地图名)` | 加载并显示地图（`assets/maps/` 下的 `.bgm` 地图包）；加载失败返回 None |
+| `game_map.get_marker(名字)` / `game_map.get_markers(类型)` | 读取地图编辑器里放的标记；找不到返回 None |
+| `game_map.is_solid(x, y)` | 某个用户坐标点是否实心（感应不算；单向碰撞也算） |
 | `camera_follow(角色)` | 镜头跟随指定角色 |
 
 ## 工具函数

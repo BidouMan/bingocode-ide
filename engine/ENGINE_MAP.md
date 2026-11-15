@@ -88,8 +88,8 @@ bingo_engine.py            门面：sys.path 引导 + stdout 无缓冲 + 重导�
 | `mouse`, `mouse_down`, `mouse_pressed`, `mouse_up` | `input_api.py` |
 | `broadcast`, `receive`, `on_receive` | `game_control.py` |
 | `pause`, `resume`, `is_paused`, `stop`, `stop_game`, `show_fps`, `GameStop` | `game_control.py` |
-| `load_map` | `map_runtime.py` |
-| `get_marker`, `get_markers`, `raycast` | `markers.py` |
+| `load_map`（返回的 `game_map` 上有 `get_marker(s)` / `is_solid`） | `map_runtime.py` |
+| `raycast` | `markers.py` |
 | `camera_follow` | `camera.py` |
 | `play_sound`, `stop_sound` | `audio.py` |
 | `show_collision`, `shake`, `random_int`, `random_float` | `effects.py` |

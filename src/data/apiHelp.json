@@ -520,8 +520,8 @@
       "funcs": [
         {
           "label": "load_map 加载地图",
-          "code": "map = load_map(\"我的地图\")",
-          "desc": "把一张地图显示在画面上，并返回地图对象。地图需要先在左边的资源管理器里添加好，然后写上名字就行。",
+          "code": "game_map = load_map(\"我的地图\")",
+          "desc": "把一张地图显示在画面上，并返回地图对象。地图需要先在左边的资源管理器里添加好，然后写上名字就行。地图不存在时返回 None。",
           "badgeType": "function"
         },
         {
@@ -532,19 +532,19 @@
         },
         {
           "label": "get_marker 获取标记",
-          "code": "map = load_map(\"我的地图\")\npos = map.get_marker(\"出生点\")\nplayer.goto(pos)",
+          "code": "game_map = load_map(\"我的地图\")\npos = game_map.get_marker(\"出生点\")\nplayer.goto(pos)",
           "desc": "按名字拿到地图编辑器里放的图钉。可以直接交给 goto 把角色放过去，也能读 pos.x / pos.y。找不到时返回 None。",
           "badgeType": "function"
         },
         {
           "label": "get_markers 获取一组标记",
-          "code": "for m in map.get_markers(\"敌人\"):\n    enemy = Sprite(\"史莱姆\")\n    enemy.goto(m)",
+          "code": "for m in game_map.get_markers(\"敌人\"):\n    enemy = Sprite(\"史莱姆\")\n    enemy.goto(m)",
           "desc": "按类型拿到一串图钉，可以一次把同一种类型的标记都取出来，比如铺满所有敌人刷新点。",
           "badgeType": "function"
         },
         {
-          "label": "map.is_solid 这个点是实心吗",
-          "code": "if map.is_solid(x, y):\n    hero.say(\"这里有地面\")",
+          "label": "game_map.is_solid 这个点是实心吗",
+          "code": "if game_map.is_solid(x, y):\n    hero.say(\"这里有地面\")",
           "desc": "检查地图上的某个点是不是实心地面（墙、地面、实心图块）。感应区域不算。\n坐标和角色的 x / y 一样：地图左下角是原点，y 向上为正。",
           "badgeType": "function"
         }

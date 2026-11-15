@@ -51,7 +51,7 @@ watch(
   { immediate: true },
 )
 
-/** 名称重复会让代码里 get_marker("名字") 有歧义，重复时在面板里提示 */
+/** 名称重复会让代码里 game_map.get_marker("名字") 有歧义，重复时在面板里提示 */
 const markerNameDuplicated = computed(() => {
   const marker = selectedMarker.value
   const text = markerNameDraft.value.trim()

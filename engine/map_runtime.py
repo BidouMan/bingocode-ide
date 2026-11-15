@@ -301,7 +301,23 @@ def load_map(map_name):
 
     Args:
         map_name: 地图名称（不含扩展名）
+
+    Returns:
+        地图对象（用它取标记、查地形）；加载失败时返回 None
     """
+
+    # 地图名只能是资源面板里的名字：拒绝路径分隔符/绝对路径，避免读到 assets 外
+    if (
+        not isinstance(map_name, str)
+        or not map_name.strip()
+        or os.path.isabs(map_name)
+        or "/" in map_name
+        or "\\" in map_name
+        or ":" in map_name
+        or map_name in (".", "..")
+    ):
+        print(f"[错误] 地图名称不合法: {map_name!r}，只能写资源面板里的地图名")
+        return None
 
     # 清理之前的地图
     _clear_map()
@@ -320,10 +336,33 @@ def load_map(map_name):
 
         if not os.path.exists(json_file):
             print(f"[错误] 地图文件不存在: {json_file}")
-            return False
+            return None
 
         with open(json_file, "r", encoding="utf-8") as f:
             save_data = json.load(f)
+
+        if not isinstance(save_data, dict):
+            print("[错误] 地图文件格式不对，应该是一个 JSON 对象")
+            return None
+
+        # 尺寸必须是正数：坏值直接拒绝，避免字符串混进物理/渲染计算
+        try:
+            map_width = int(save_data["width"])
+            map_height = int(save_data["height"])
+        except (KeyError, TypeError, ValueError):
+            print("[错误] 地图缺少有效的 width / height")
+            return None
+        try:
+            tile_size = float(save_data.get("tileSize", save_data.get("tile_size", 16)))
+        except (TypeError, ValueError):
+            print("[错误] 地图的 tileSize 必须是数字")
+            return None
+        if map_width <= 0 or map_height <= 0 or tile_size <= 0:
+            print("[错误] 地图的 width / height / tileSize 必须大于 0")
+            return None
+        save_data["width"] = map_width
+        save_data["height"] = map_height
+        save_data["tileSize"] = int(tile_size) if tile_size.is_integer() else tile_size
 
         # 新存档的素材库在地图顶层；旧存档仍然散落在各图层的 resources 里
         top_resources = save_data.get("resources")
@@ -332,8 +371,14 @@ def load_map(map_name):
 
         # 解析行业标准格式（带 firstgid 和压缩瓦片数据）
         tilesets_raw = save_data.get("tilesets", save_data.get("tileSets", []))
+        if not isinstance(tilesets_raw, list):
+            print("[错误] 地图的 tilesets 必须是列表")
+            return None
         tilesets = []
         for ts in tilesets_raw:
+            if not isinstance(ts, dict):
+                print("[错误] 地图图块集格式不对")
+                return None
             tilesets.append({
                 "name": ts.get("name", ""),
                 "image_path": ts.get("image", ts.get("image_path", "")),
@@ -347,8 +392,14 @@ def load_map(map_name):
 
         # 解析图层数据
         layers_raw = save_data.get("layers", [])
+        if not isinstance(layers_raw, list):
+            print("[错误] 地图的 layers 必须是列表")
+            return None
         layers = []
         for layer_raw in layers_raw:
+            if not isinstance(layer_raw, dict):
+                print("[错误] 地图图层格式不对")
+                return None
             layer_type = layer_raw.get("type", "drawing")
             if layer_type in ("tilelayer", "drawing"):
                 tiles = {}
@@ -496,7 +547,7 @@ def load_map(map_name):
             "tile_sets": tilesets,
             # 地图相机设置（属性面板里的相机跟随/偏移/平滑/边界限制）
             "camera": save_data.get("camera") or {},
-            # 场景标记（编辑器里放的坐标图钉），供 get_marker / get_markers 查询
+            # 场景标记（编辑器里放的坐标图钉），供 map.get_marker / map.get_markers 查询
             "markers": save_data.get("markers") or [],
         }
 
@@ -537,10 +588,16 @@ def load_map(map_name):
                         )
             if layer.get("type") == "image" and "images" in layer:
                 for image in layer["images"]:
+                    if not isinstance(image, dict):
+                        continue
                     pos = image.get("position", [0, 0])
-                    w = image.get("width", tile_size)
-                    h = image.get("height", tile_size)
-                    all_image_bounds.append((pos[0], pos[1], pos[0] + w, pos[1] + h))
+                    if not isinstance(pos, (list, tuple)) or len(pos) < 2:
+                        pos = [0, 0]
+                    px = _number(pos[0], 0)
+                    py = _number(pos[1], 0)
+                    w = _number(image.get("width", tile_size), tile_size)
+                    h = _number(image.get("height", tile_size), tile_size)
+                    all_image_bounds.append((px, py, px + w, py + h))
 
         if all_tile_positions:
             tile_bounds_left = min(p[0] for p in all_tile_positions)
@@ -581,39 +638,60 @@ def load_map(map_name):
 
         # 渲染地图
         _render_map()
-        return _MapHandle(map_name)
+        return _MapHandle(map_name, st._CURRENT_MAP)
 
     except Exception as e:
         print(f"[错误] 加载地图时出错: {e}")
         import traceback
 
         traceback.print_exc()
-        return False
+        # 回滚：避免异常后把半加载的地图留在全局状态里
+        _clear_map()
+        return None
 
 
 class _MapHandle:
-    """load_map() 返回的地图对象（加载失败时返回 False）
+    """load_map() 返回的地图对象（加载失败时返回 None）
+
+    这张地图被卸载或被新的 load_map() 替换后，旧对象上的查询会给出提示并返回 None
+    （is_solid 返回 False）。
 
     Args:
         name: 地图名称
+        map_data: 加载出来的地图数据（用来识别对象是否已过期）
 
     用法（与角色统一，用 .get_marker() 取标记）：
-        map = load_map("地图1")
-        pos = map.get_marker("出生点")
+        game_map = load_map("地图1")
+        pos = game_map.get_marker("出生点")
         player.goto(pos)
     """
 
-    __slots__ = ("name",)
+    __slots__ = ("name", "_map_data")
 
-    def __init__(self, name):
+    def __init__(self, name, map_data):
         self.name = name
+        self._map_data = map_data
+
+    def _is_current(self):
+        """还是不是当前地图（换图后旧对象上的查询一律失效）"""
+        if st._CURRENT_MAP is self._map_data:
+            return True
+        print(
+            f"[提示] 地图「{self.name}」已经不是当前地图了，"
+            "请用新的 load_map(...) 返回的对象"
+        )
+        return False
 
     def get_marker(self, name="标记"):
-        """按名称获取这张地图上的标记（同 get_marker(name)）"""
+        """按名称获取这张地图上的标记；地图已被替换时返回 None"""
+        if not self._is_current():
+            return None
         return get_marker(name)
 
     def get_markers(self, marker_type=None):
-        """按类型获取标记列表；不传类型则返回全部标记"""
+        """按类型获取标记列表；不传类型则返回全部；地图已被替换时返回 None"""
+        if not self._is_current():
+            return None
         if marker_type is None:
             return [MapMarkerRef(raw) for raw in _map_marker_list()]
         return get_markers(marker_type)
@@ -621,11 +699,11 @@ class _MapHandle:
     def is_solid(self, x, y):
         """这个用户坐标点上是否有实心地形（形状层 solid/both、图像碰撞、实心图块）。
 
-        感应区域不算；跳板算实心地形。
+        感应区域不算；跳板算实心地形。地图已被替换时返回 False。
         """
-        if not st._CURRENT_MAP:
+        if not self._is_current():
             return False
-        static_world = st._CURRENT_MAP.get("static_world")
+        static_world = self._map_data.get("static_world")
         if static_world is None:
             return False
         wx = to_world_x(float(x))
@@ -634,10 +712,6 @@ class _MapHandle:
             if point_inside(entry.shape, (wx, wy)):
                 return True
         return False
-
-    def __bool__(self):
-        # 加载成功返回的对象在 if 判断里视为真（由原来的 True 兼容而来）
-        return True
 
     def __repr__(self):
         return "map(%r)" % self.name
@@ -722,7 +796,9 @@ def _clear_map():
     st._CURRENT_MAP = None
     st._MAP_DIR = None
     st._MAP_SPRITES = {}
+    st._MAP_MODEL = None
     st._RENDERED_TILES.clear()
+    st._IMAGE_SIZE_CACHE.clear()
     # 卸载地图后用户坐标原点退回单屏舞台
     set_user_origin_y(st._SCREEN_HEIGHT)
 

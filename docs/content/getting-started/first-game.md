@@ -56,7 +56,7 @@
 
 ```python
 # 创建地图
-map = load_map('地图')
+game_map = load_map('地图')
 
 # 创建角色
 player = Sprite("小黄鸡")
@@ -129,7 +129,7 @@ coin.goto(480, 360)   # x 向右，y 向上
 
 ```python
 # 创建地图
-map = load_map('地图')
+game_map = load_map('地图')
 
 # 创建角色
 player = Sprite("小黄鸡")

@@ -1,6 +1,6 @@
 """挂点与地图标记查询 + 射线检测。
 
-什么时候来这里改：Sprite.get_marker / 地图 get_marker / get_markers / raycast 的行为。
+什么时候来这里改：Sprite.get_marker / 地图 map.get_marker / map.get_markers / raycast 的行为。
 依赖：只依赖 engine_state 与 models，不依赖 sprite / map_runtime（避免循环导入）。"""
 import math
 from models.coords import to_user_x, to_user_y, to_world_x, to_world_y
@@ -58,7 +58,7 @@ def _parse_direction_world(direction):
 
 
 class MapMarkerRef:
-    """地图标记引用（get_marker 返回）
+    """地图标记引用（map.get_marker 返回）
 
     可以直接当坐标用：读 .x / .y / .pos，也可以拆包 x, y = m，
     或者直接 player.goto(m)。坐标为用户坐标（左下角原点，y 向上）。
@@ -132,9 +132,9 @@ def get_marker(name):
     Returns:
         标记引用，可读 .x / .y（用户坐标）或 .pos，也可直接 goto(marker)；找不到返回 None
 
-    用法：
-        map = load_map("地图1")
-        pos = map.get_marker("出生点")
+    用法（通过地图对象调用，不要直接调用本函数）：
+        game_map = load_map("地图1")
+        pos = game_map.get_marker("出生点")
         player.goto(pos)          # 直接把角色放到标记位置
         x, y = pos                # 也可以拆包
     """
@@ -162,8 +162,8 @@ def get_markers(marker_type):
     Returns:
         同类型的所有标记（列表），没有时返回空列表，可直接 for 遍历
 
-    用法：
-        for m in get_markers("敌人"):
+    用法（通过地图对象调用，不要直接调用本函数）：
+        for m in game_map.get_markers("敌人"):
             enemy = Sprite("史莱姆")
             enemy.goto(m)
     """

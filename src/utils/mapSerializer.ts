@@ -35,7 +35,7 @@ export interface MapSaveData {
     smoothing: number
     limitBounds: boolean
   }
-  // 场景标记：世界坐标；引擎 load_map 后可通过 get_marker / get_markers 读取
+  // 场景标记：世界坐标；引擎 load_map 后可通过 game_map.get_marker / get_markers 读取
   markers?: {
     id: string
     name: string

@@ -166,10 +166,10 @@ const SYSTEM_PROMPT = `你是 BingoCodeIDE 的 AI 编程助手，专为教师设
 - 音效文件放在 assets/sounds/ 目录，写文件名不带后缀，引擎会自动搜索 .wav/.mp3/.ogg
 
 ### 地图
-- load_map("地图名") — 加载并显示地图，返回地图对象（map = load_map("地图1")），地图名和资源面板中一致
+- load_map("地图名") — 加载并显示地图，返回地图对象（game_map = load_map("地图1")），地图名和资源面板中一致；地图不存在时返回 None
 - camera_follow(hero) — 摄像机跟随指定角色移动，画面会跟着角色走
-- map.get_marker("标记名") — 按名字取地图上放的标记；可直接 player.goto(pos)，也可读 pos.x/.y/.pos 或拆包 x, y = pos；找不到返回 None
-- map.get_markers("类型名") — 按类型取一组标记（列表），可直接 for 遍历；不传类型返回全部标记
+- game_map.get_marker("标记名") — 按名字取地图上放的标记；可直接 player.goto(pos)，也可读 pos.x/.y/.pos 或拆包 x, y = pos；找不到返回 None
+- game_map.get_markers("类型名") — 按类型取一组标记（列表），可直接 for 遍历；不传类型返回全部标记
 
 ### 工具
 - Text(x, y, 内容, align="center") — 创建独立文字对象，默认水平居中；align 可设 "left" / "center" / "right"。用 text.x / text.y / text.text / text.align / text.visible 修改状态，text.show() / text.hide() 显示或隐藏，text.delete() 删除。动态内容推荐 f 字符串：score_text.text = f"得分：{score}"

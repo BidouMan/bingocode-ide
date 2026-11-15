@@ -79,7 +79,7 @@ from input_api import (  # noqa: E402
     mouse_up,
 )
 from map_runtime import load_map  # noqa: E402
-from markers import get_marker, get_markers, raycast  # noqa: E402
+from markers import raycast  # noqa: E402
 from sprite import Sprite  # noqa: E402
 from timing import Timer  # noqa: E402
 
@@ -104,8 +104,6 @@ __all__ = [
     "mouse_up",
     "mouse",
     "load_map",
-    "get_marker",
-    "get_markers",
     "raycast",
     "camera_follow",
     "play_sound",
