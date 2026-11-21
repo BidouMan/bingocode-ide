@@ -25,6 +25,17 @@ function shouldSkip(name: string): boolean {
     || name === '.temp_run.py'
 }
 
+// 新建文件时若用户未指定扩展名，默认补 .py；已显式指定（含非 .py）则尊重用户输入
+function withDefaultPyExtension(name: string): string {
+  const base = name.split('/').pop() || name
+  // 以 . 开头的隐藏文件（如 .gitignore）不追加后缀
+  if (base.startsWith('.')) return name
+  const dot = base.lastIndexOf('.')
+  // 点不在开头也不在末尾 → 视为已有扩展名
+  if (dot > 0 && dot < base.length - 1) return name
+  return `${name}.py`
+}
+
 function loadRecentFolders(): string[] {
   try {
     const saved = localStorage.getItem(RECENT_FOLDERS_KEY)
@@ -130,7 +141,8 @@ export const useFileExplorerStore = defineStore('fileExplorer', () => {
   }
 
   async function createFile(parentPath: string, name: string) {
-    const filePath = `${parentPath}/${name}`
+    const finalName = withDefaultPyExtension(name)
+    const filePath = `${parentPath}/${finalName}`
     await invoke('write_file', { path: filePath, content: '' })
     await refreshParent(parentPath)
   }
