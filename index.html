@@ -5,6 +5,15 @@
   <link rel="icon" type="image/svg+xml" href="/ui/favicon.svg" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BingoCode IDE</title>
+  <!-- 窗口启动即显示：先用与启动加载屏一致的底色铺满，避免 WebView 初始化时白屏闪烁 -->
+  <style>
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      background: #1a1b26;
+    }
+  </style>
 </head>
 <body>
   <div id="app"></div>

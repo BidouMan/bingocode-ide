@@ -22,7 +22,8 @@
         "titleBarStyle": "Transparent",
         "hiddenTitle": true,
         "center": true,
-        "visible": false,
+        "visible": true,
+        "backgroundColor": "#1A1B26",
         "dragDropEnabled": false
       }
     ],

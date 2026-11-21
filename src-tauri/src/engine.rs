@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::process::{ChildStdin, Command, Stdio};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use serde::Serialize;
 
 use crate::EngineState;
@@ -8,6 +8,10 @@ use crate::EngineState;
 pub struct RunningProcess {
     pub stdin: Option<ChildStdin>,
     pub pid: u32,
+    pub run_id: u32,
+    /// 启动这个进程的窗口 label：多窗口时据此判断谁的进程、
+    /// 把输出事件只发给该窗口，并拒绝其他窗口同时再启动一个
+    pub owner: String,
 }
 
 /// 带会话 ID 的事件载荷，用于前端精确过滤新旧进程事件
@@ -39,6 +43,7 @@ fn is_macos_system_noise(line: &str) -> bool {
 fn pipe_lines<R: std::io::Read + Send + 'static>(
     reader: R,
     app: AppHandle,
+    target: String,
     event: &'static str,
     run_id: u32,
     skip_macos_noise: bool,
@@ -61,7 +66,7 @@ fn pipe_lines<R: std::io::Read + Send + 'static>(
                         continue;
                     }
                     let _ = app.emit_to(
-                        "main",
+                        target.as_str(),
                         event,
                         SessionEvent { run_id, data: line },
                     );
@@ -70,7 +75,7 @@ fn pipe_lines<R: std::io::Read + Send + 'static>(
             }
         }
         if emit_end {
-            let _ = app.emit_to("main", "engine:stdout:end", SessionEnd { run_id });
+            let _ = app.emit_to(target.as_str(), "engine:stdout:end", SessionEnd { run_id });
         }
     });
 }
@@ -78,6 +83,7 @@ fn pipe_lines<R: std::io::Read + Send + 'static>(
 #[tauri::command]
 pub fn run_script(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, EngineState>,
     working_dir: String,
     python_path: String,
@@ -85,7 +91,16 @@ pub fn run_script(
     script_path: Option<String>,
     run_id: u32,
 ) -> Result<(), String> {
+    let owner = window.label().to_string();
     let mut process_guard = state.process.lock().map_err(|e| e.to_string())?;
+
+    // 同一时间只允许一个窗口运行游戏：其他窗口正在跑时直接拒绝，
+    // 不能像以前那样「静默杀掉旧进程」——那会把另一个窗口正在玩的游戏打断
+    if let Some(existing) = process_guard.as_ref() {
+        if existing.owner != owner {
+            return Err("另一个窗口正在运行程序，请先到那个窗口停止".to_string());
+        }
+    }
 
     if process_guard.is_some() {
         stop_script_process(&mut process_guard)?;
@@ -124,20 +139,22 @@ pub fn run_script(
     let stdout = child.stdout.take().ok_or("Failed to capture stdout")?;
     let stderr = child.stderr.take().ok_or("Failed to capture stderr")?;
 
-    // stdout / stderr 读取线程
-    pipe_lines(stdout, app.clone(), "engine:stdout", run_id, false, true);
-    pipe_lines(stderr, app.clone(), "engine:stderr", run_id, true, false);
+    // stdout / stderr 读取线程（只发给启动它的窗口）
+    pipe_lines(stdout, app.clone(), owner.clone(), "engine:stdout", run_id, false, true);
+    pipe_lines(stderr, app.clone(), owner.clone(), "engine:stderr", run_id, true, false);
 
     // 保存 stdin 和 pid 供 send_stdin/stop_script 使用
-    *process_guard = Some(RunningProcess { stdin, pid });
+    *process_guard = Some(RunningProcess { stdin, pid, run_id, owner: owner.clone() });
     drop(process_guard);
 
     // 进程等待线程：直接用 child.wait()，不再轮询 tasklist
     let app_finish = app.clone();
     let rid = run_id;
+    let target = owner;
     std::thread::spawn(move || {
         let _ = child.wait();  // 阻塞直到进程退出，跨平台通用
-        let _ = app_finish.emit_to("main", "engine:finished", SessionEnd { run_id: rid });
+        clear_finished_process(&app_finish, &target, pid, rid);
+        let _ = app_finish.emit_to(target.as_str(), "engine:finished", SessionEnd { run_id: rid });
     });
 
     Ok(())
@@ -145,10 +162,45 @@ pub fn run_script(
 
 #[tauri::command]
 pub fn stop_script(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, EngineState>,
 ) -> Result<(), String> {
+    let label = window.label();
     let mut process_guard = state.process.lock().map_err(|e| e.to_string())?;
+    // 只允许停止本窗口启动的进程，不能把别的窗口正在玩的游戏停掉
+    if process_guard.as_ref().map(|p| p.owner != label).unwrap_or(false) {
+        return Ok(());
+    }
     stop_script_process(&mut process_guard)
+}
+
+/// 窗口关闭时调用：只停掉这个窗口自己启动的程序
+pub fn stop_engine_for(app: &AppHandle, label: &str) {
+    let state = app.state::<EngineState>();
+    let Ok(mut process_guard) = state.process.lock() else { return };
+    if process_guard.as_ref().map(|p| p.owner == label).unwrap_or(false) {
+        let _ = stop_script_process(&mut process_guard);
+    }
+}
+
+/// 应用退出兜底：停掉仍在运行的唯一引擎进程。
+pub fn stop_all_engines(app: &AppHandle) {
+    let state = app.state::<EngineState>();
+    let Ok(mut process_guard) = state.process.lock() else { return };
+    let _ = stop_script_process(&mut process_guard);
+}
+
+/// 自然退出后释放运行槽位；核对身份，避免旧等待线程清掉同窗口后来启动的新进程。
+fn clear_finished_process(app: &AppHandle, owner: &str, pid: u32, run_id: u32) {
+    let state = app.state::<EngineState>();
+    let Ok(mut process_guard) = state.process.lock() else { return };
+    let is_finished = process_guard
+        .as_ref()
+        .map(|p| p.owner == owner && p.pid == pid && p.run_id == run_id)
+        .unwrap_or(false);
+    if is_finished {
+        *process_guard = None;
+    }
 }
 
 fn stop_script_process(process: &mut Option<RunningProcess>) -> Result<(), String> {
@@ -183,12 +235,17 @@ fn stop_script_process(process: &mut Option<RunningProcess>) -> Result<(), Strin
 
 #[tauri::command]
 pub fn send_stdin(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, EngineState>,
     data: String,
 ) -> Result<(), String> {
+    let label = window.label();
     let mut process_guard = state.process.lock().map_err(|e| e.to_string())?;
 
     if let Some(proc) = process_guard.as_mut() {
+        if proc.owner != label {
+            return Ok(());
+        }
         if let Some(ref mut stdin) = proc.stdin {
             let _ = stdin.write_all(format!("{}\n", data).as_bytes());
             let _ = stdin.flush();
@@ -201,12 +258,17 @@ pub fn send_stdin(
 /// 代码模式：逐字符发送输入，不追加换行
 #[tauri::command]
 pub fn send_stdin_data(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, EngineState>,
     data: String,
 ) -> Result<(), String> {
+    let label = window.label();
     let mut process_guard = state.process.lock().map_err(|e| e.to_string())?;
 
     if let Some(proc) = process_guard.as_mut() {
+        if proc.owner != label {
+            return Ok(());
+        }
         if let Some(ref mut stdin) = proc.stdin {
             let _ = stdin.write_all(data.as_bytes());
             let _ = stdin.flush();
@@ -220,6 +282,7 @@ pub fn send_stdin_data(
 #[tauri::command]
 pub fn run_script_file(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, EngineState>,
     working_dir: String,
     python_path: String,
@@ -227,7 +290,15 @@ pub fn run_script_file(
     source_path: Option<String>,
     run_id: u32,
 ) -> Result<(), String> {
+    let owner = window.label().to_string();
     let mut process_guard = state.process.lock().map_err(|e| e.to_string())?;
+
+    // 同一时间只允许一个窗口运行程序（游戏模式 / 代码模式共用这一个进程槽位）
+    if let Some(existing) = process_guard.as_ref() {
+        if existing.owner != owner {
+            return Err("另一个窗口正在运行程序，请先到那个窗口停止".to_string());
+        }
+    }
 
     if process_guard.is_some() {
         stop_script_process(&mut process_guard)?;
@@ -363,20 +434,22 @@ except BaseException:
     let stdout = child.stdout.take().ok_or("Failed to capture stdout")?;
     let stderr = child.stderr.take().ok_or("Failed to capture stderr")?;
 
-    // stdout / stderr 读取线程
-    pipe_lines(stdout, app.clone(), "engine:stdout", run_id, false, true);
-    pipe_lines(stderr, app.clone(), "engine:stderr", run_id, true, false);
+    // stdout / stderr 读取线程（只发给启动它的窗口）
+    pipe_lines(stdout, app.clone(), owner.clone(), "engine:stdout", run_id, false, true);
+    pipe_lines(stderr, app.clone(), owner.clone(), "engine:stderr", run_id, true, false);
 
     // 保存 stdin 和 pid 供 send_stdin/stop_script 使用
-    *process_guard = Some(RunningProcess { stdin, pid });
+    *process_guard = Some(RunningProcess { stdin, pid, run_id, owner: owner.clone() });
     drop(process_guard);
 
     // 进程等待线程：直接用 child.wait()，不再轮询 tasklist
     let app_finish = app.clone();
     let rid = run_id;
+    let target = owner;
     std::thread::spawn(move || {
         let _ = child.wait();  // 阻塞直到进程退出，跨平台通用
-        let _ = app_finish.emit_to("main", "engine:finished", SessionEnd { run_id: rid });
+        clear_finished_process(&app_finish, &target, pid, rid);
+        let _ = app_finish.emit_to(target.as_str(), "engine:finished", SessionEnd { run_id: rid });
     });
 
     Ok(())

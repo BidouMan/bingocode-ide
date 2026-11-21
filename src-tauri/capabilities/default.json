@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-capability",
-  "description": "Capability for the main window",
-  "windows": ["main"],
+  "description": "主窗口与「新建窗口」创建的多窗口共用同一套权限（win-* 为新建窗口的 label）",
+  "windows": ["main", "win-*"],
   "permissions": [
     "core:app:default",
     "core:window:default",

@@ -26,6 +26,11 @@ base64 = "0.22"
 tauri-plugin-updater = "2.10.1"
 sysinfo = "0.33"
 
+# 单实例锁（Windows/macOS/Linux 桌面端）：防止用户连点图标开出多个 IDE。
+# 2.5.5 包含 Windows 慢启动竞态修复：等待首实例消息窗口，后实例必定退出。
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri-plugin-single-instance = "=2.5.5"
+
 [profile.release]
 panic = "abort"
 codegen-units = 1

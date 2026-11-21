@@ -4,12 +4,17 @@ use crate::fs_ops::{normalize_path_string, path_exists_impl, remove_path_retry};
 use tauri::Manager;
 
 #[tauri::command]
-pub(crate) fn init_default_project() -> Result<String, String> {
+pub(crate) fn init_default_project(window: tauri::WebviewWindow) -> Result<String, String> {
     // 跨平台默认项目目录
     // Mac: ~/BingoCodeIDE/Projects/default
     // Windows: %USERPROFILE%\BingoCodeIDE\Projects\default
+    // 多窗口时各窗口使用自己的目录（default、default-2、default-3…），
+    // 避免第二个窗口初始化时把第一个窗口正在编辑的素材清掉
     let home = user_home_dir()?;
-    let project_root = home.join("BingoCodeIDE").join("Projects").join("default");
+    let project_root = home
+        .join("BingoCodeIDE")
+        .join("Projects")
+        .join(default_project_dir_name(window.label()));
 
     // 启动时清理默认项目目录中的旧资源（保留目录结构）
     let _ = clean_default_project_assets(&project_root);
@@ -25,6 +30,17 @@ pub(crate) fn init_default_project() -> Result<String, String> {
     std::fs::create_dir_all(&code_dir).map_err(|e| e.to_string())?;
 
     Ok(project_root.to_string_lossy().to_string())
+}
+
+/// 窗口 label → 默认项目目录名。
+/// 主窗口沿用原来的 default（保持老用户项目位置不变）；
+/// 新建窗口的 label 形如 win-2，对应目录 default-2。
+fn default_project_dir_name(label: &str) -> String {
+    if label == "main" {
+        "default".to_string()
+    } else {
+        format!("default-{}", label.strip_prefix("win-").unwrap_or(label))
+    }
 }
 
 /// 用户主目录。

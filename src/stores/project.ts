@@ -37,7 +37,8 @@ export const useProjectStore = defineStore('project', () => {
     try {
       const projectRoot = await invoke<string>('init_default_project')
       root.value = projectRoot
-      name.value = 'default'
+      // 多窗口时目录名可能是 default-2 等，按实际目录名显示
+      name.value = baseName(projectRoot) || 'default'
       initialized.value = true
       return projectRoot
     } catch (e) {

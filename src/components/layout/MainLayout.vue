@@ -460,6 +460,8 @@ onMounted(async () => {
 })
 
 onMounted(async () => {
+  // 多窗口：只有主窗口做后台检查更新，避免每个窗口各查一遍、各弹一次
+  if (getCurrentWebviewWindow().label !== 'main') return
   try {
     const { check } = await import('@tauri-apps/plugin-updater')
     const update = await check()
@@ -815,6 +817,16 @@ const defaultTileSizeChoices = [16, 32, 64]
 
 async function fileMenuAction(action: string) {
   closeFileMenu()
+
+  // 新建窗口只是再开一个独立窗口，不碰当前项目，绝不能停止当前正在运行的游戏
+  if (action === 'newWindow') {
+    try {
+      await invoke('create_window')
+    } catch (e) {
+      console.error('[MainLayout] 新建窗口失败:', e)
+    }
+    return
+  }
 
   // 任何项目操作都先停止运行
   if (editorStore.isRunning) {
@@ -2421,6 +2433,7 @@ function spriteDisplayName(name: string) {
           </button>
           <div v-show="fileMenuVisible" class="file-menu-dropdown">
             <button class="file-menu-item" @click="fileMenuAction('new')">新建项目</button>
+            <button class="file-menu-item" @click="fileMenuAction('newWindow')">新建窗口</button>
             <button class="file-menu-item" @click="fileMenuAction('open')">打开项目</button>
             <button class="file-menu-item" @click="fileMenuAction('save')">保存项目</button>
             <button class="file-menu-item" @click="fileMenuAction('saveAs')">另存为...</button>

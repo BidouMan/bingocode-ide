@@ -15,6 +15,7 @@ mod project;
 mod python_env;
 mod shell;
 mod sysstat;
+mod window;
 
 /// 上次退出时的窗口尺寸（逻辑像素，跨不同缩放比例的显示器一致）+ 是否最大化
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -140,12 +141,50 @@ pub struct RunningShell {
 }
 
 pub struct ShellState {
-    pub pty: Mutex<Option<RunningShell>>,
+    /// 按窗口 label 分别保存终端会话：多窗口时每个窗口有自己的 shell，
+    /// 关掉一个窗口不会影响另一个窗口正在用的终端
+    pub sessions: Mutex<std::collections::HashMap<String, RunningShell>>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    // 单实例插件必须最先注册：抢在其他插件和窗口初始化之前拿到实例锁。
+    // 用户在启动慢的机器上连点桌面图标时，后启动的进程会被插件直接关闭，
+    // 只把已有窗口唤到前台，不会真的开出多个 IDE 拖慢机器。
+    #[allow(unused_mut)]
+    let mut builder = tauri::Builder::default();
+
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            // 优先唤醒主窗口；主窗口已关闭时回退到仍存在的次窗口。
+            // 冷启动很慢、暂时还没有窗口时无需处理，首个窗口稍后会照常显示。
+            let win = app.get_webview_window("main").or_else(|| {
+                app.webview_windows()
+                    .into_values()
+                    .min_by(|a, b| a.label().cmp(b.label()))
+            });
+            if let Some(win) = win {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+        }));
+    }
+
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    let context = {
+        let mut context = context;
+        // macOS 透明标题栏会透出 NSWindow 背景：恢复系统默认浅色，
+        // 不再沿用 Windows 为避免白闪而设置的深色窗口底。
+        for window_config in &mut context.config_mut().app.windows {
+            window_config.background_color = None;
+        }
+        context
+    };
+
+    let app = builder
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
@@ -154,7 +193,7 @@ pub fn run() {
             process: Mutex::new(None),
         })
         .manage(ShellState {
-            pty: Mutex::new(None),
+            sessions: Mutex::new(std::collections::HashMap::new()),
         })
         .manage(sysstat::SysStatState::new())
         .manage(WindowSizeState::default())
@@ -163,12 +202,16 @@ pub fn run() {
             restore_window_size(app.handle());
             if let Some(win) = app.get_webview_window("main") {
                 let handle = app.handle().clone();
+                let label = win.label().to_string();
                 win.on_window_event(move |event| match event {
                     WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                         record_window_size(&handle)
                     }
-                    WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
-                        save_window_size(&handle)
+                    WindowEvent::CloseRequested { .. } => save_window_size(&handle),
+                    WindowEvent::Destroyed => {
+                        save_window_size(&handle);
+                        shell::stop_shell_for(&handle, &label);
+                        engine::stop_engine_for(&handle, &label);
                     }
                     _ => {}
                 });
@@ -176,6 +219,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            // 窗口
+            window::create_window,
             // 文件系统
             fs_ops::read_file,
             fs_ops::write_file,
@@ -232,13 +277,15 @@ pub fn run() {
             shell::resize_shell,
             shell::stop_shell,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application");
 
-    // 退出前落盘窗口尺寸，下次启动恢复
+    // 退出前落盘窗口尺寸，并兜底清理所有子进程，下次启动恢复
     app.run(|handle, event| {
         if matches!(event, RunEvent::Exit) {
             save_window_size(handle);
+            engine::stop_all_engines(handle);
+            shell::stop_all_shells(handle);
         }
     });
 }
