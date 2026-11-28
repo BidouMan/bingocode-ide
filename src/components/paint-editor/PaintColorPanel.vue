@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
-import { usePaintStore } from '../../stores/paint'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { usePaintStore, TILE_BRUSH_SIZES } from '../../stores/paint'
 import iconPick from '../../assets/icons/取色器.svg'
 
 const store = usePaintStore()
@@ -283,6 +283,30 @@ const svBackground = () => `hsl(${hue.value}, 100%, 50%)`
 const showBrushSize = () => store.activeTool === 'brush' || store.activeTool === 'eraser'
 // 直线本体粗细（独立于描边机制，默认 8）
 const showLineWidth = () => store.activeTool === 'line'
+// 位图画笔方式：仅在画笔工具下显示，矢量模式不显示
+const showBrushModeSection = () => !vectorMode() && store.activeTool === 'brush'
+const brushModeOptions = [
+  { value: 'normal', label: '平滑' },
+  { value: 'pixel', label: '像素' },
+  { value: 'tile', label: '图块' },
+] as const
+
+/** 图块模式：滑条只有左/中/右三档，对应 16 / 32 / 64 */
+const tileSizeSnap = computed(() => showBrushModeSection() && store.brushMode === 'tile')
+/** 滑条位置：图块模式用档位序号（1~3），其余模式直接用像素值 */
+const sizeSliderValue = computed(() => {
+  if (!tileSizeSnap.value) return store.brushSize
+  const i = (TILE_BRUSH_SIZES as readonly number[]).indexOf(store.brushSize)
+  return i >= 0 ? i + 1 : 2
+})
+function onSizeSliderInput(e: Event) {
+  const v = Number((e.target as HTMLInputElement).value)
+  if (!tileSizeSnap.value) {
+    store.brushSize = v
+    return
+  }
+  store.brushSize = TILE_BRUSH_SIZES[Math.min(TILE_BRUSH_SIZES.length, Math.max(1, v)) - 1]
+}
 </script>
 
 <template>
@@ -343,18 +367,42 @@ const showLineWidth = () => store.activeTool === 'line'
       <span class="slider-value">{{ store.opacity }}%</span>
     </div>
 
-    <!-- 笔刷大小（画笔/橡皮） -->
+    <!-- 笔刷大小（画笔/橡皮）：三种绘制方式共用同一滑条。
+         平滑/像素为 1~64 连续值（像素笔按整数边长画正方形）；图块只有左中右三档 16/32/64 -->
     <div v-if="showBrushSize()" class="slider-row">
       <label class="slider-label">笔刷大小</label>
       <input
-        v-model.number="store.brushSize"
+        :key="tileSizeSnap ? 'tile-3' : 'free-64'"
         class="paint-slider"
         type="range"
         min="1"
-        max="64"
+        :max="tileSizeSnap ? 3 : 64"
         step="1"
+        :value="sizeSliderValue"
+        @input="onSizeSliderInput"
       />
       <span class="slider-value">{{ store.brushSize }}</span>
+    </div>
+
+    <!-- 位图画笔方式：直接 / 像素 / 图块 -->
+    <div v-if="showBrushModeSection()" class="brush-mode-section">
+      <div class="panel-label">画笔方式</div>
+      <div class="brush-mode-row">
+        <label
+          v-for="option in brushModeOptions"
+          :key="option.value"
+          class="mode-radio-label"
+        >
+          <input
+            type="radio"
+            class="mode-radio"
+            name="brush-mode"
+            :checked="store.brushMode === option.value"
+            @change="store.brushMode = option.value"
+          />
+          {{ option.label }}
+        </label>
+      </div>
     </div>
 
     <!-- 线宽（直线本体粗细，独立于描边机制，默认 8） -->
@@ -527,6 +575,37 @@ const showLineWidth = () => store.activeTool === 'line'
 }
 
 .shape-radio {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* 位图画笔方式 */
+.brush-mode-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.brush-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.mode-radio-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.mode-radio {
   width: 14px;
   height: 14px;
   margin: 0;

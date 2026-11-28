@@ -1,8 +1,12 @@
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 
 export type PaintTool = 'select' | 'reshape' | 'brush' | 'eraser' | 'fill' | 'line' | 'rect' | 'ellipse' | 'pen' | 'text' | 'eyedropper'
 export type PaintMode = 'vector' | 'bitmap'
+export type BrushMode = 'normal' | 'pixel' | 'tile'
+
+/** 图块笔可选格子尺寸（滑条按 1~64 拖动，取值吸附到这三档） */
+export const TILE_BRUSH_SIZES = [16, 32, 64] as const
 
 /** 绘制帧的 UI 元数据（像素数据在引擎闭包的离屏画布中，不进 store） */
 export interface PaintFrameMeta {
@@ -27,8 +31,8 @@ export const DEFAULT_ARTBOARD = { w: 640, h: 480 }
  */
 export const usePaintStore = defineStore('paint', () => {
   const activeTool = ref<PaintTool>('brush')
-  /** 默认矢量模式（对齐 Scratch：新内容默认矢量；vector→bitmap 转换为单向烘焙） */
-  const mode = ref<PaintMode>('vector')
+  /** 默认位图模式（进入绘制页直接可用画笔；vector→bitmap 转换为单向烘焙） */
+  const mode = ref<PaintMode>('bitmap')
 
   /** 唯一绘制色：所有绘制工具共用（默认 Scratch 紫 #9A66FF = rgb(154,102,255)） */
   const fillColor = ref('#9A66FF')
@@ -70,6 +74,10 @@ export const usePaintStore = defineStore('paint', () => {
   const lineWidth = ref(8)
   /** 画笔/橡皮的笔刷直径 */
   const brushSize = ref(12)
+  /** 位图画笔的绘制方式：平滑=现有平滑笔迹；像素=无抗锯齿方格笔；图块=按固定格子铺色 */
+  const brushMode = ref<BrushMode>('normal')
+  /** 三种绘制方式各自的尺寸记忆：共用上方「画笔大小」滑条，切换方式时恢复各自的值 */
+  const sizeMemory: Record<BrushMode, number> = { normal: 12, pixel: 12, tile: 32 }
   /** 0-100 */
   const opacity = ref(100)
   /**
@@ -121,6 +129,23 @@ export const usePaintStore = defineStore('paint', () => {
   function toggleGrid() {
     showGrid.value = !showGrid.value
   }
+
+  // 画笔大小按绘制方式记忆：写回当前方式的槽位 → 切换方式时恢复各自上次的值
+  // （图块模式的初始记忆为 32，用户改过之后切走再切回会保留自己的选择）
+  watch(brushSize, (v) => {
+    sizeMemory[brushMode.value] = v
+  })
+  watch(brushMode, (mode) => {
+    brushSize.value = sizeMemory[mode]
+  })
+
+  // 图块笔按整格铺色，需要看清格子边界：图块模式下自动打开网格，
+  // 并让网格尺寸跟图块尺寸一致（否则网格与落笔格子对不上），其它绘制方式不受影响
+  watch([brushMode, brushSize], ([mode, size]) => {
+    if (mode !== 'tile') return
+    showGrid.value = true
+    gridSize.value = size
+  })
 
   // ─── 选中图形尺寸（顶栏尺寸输入框复用：有选中时显示/编辑图形尺寸）───
   /** 选中图形尺寸（画板逻辑像素，含描边外扩）：两引擎在选框变化时写入；null=无图形选中 */
@@ -301,7 +326,7 @@ export const usePaintStore = defineStore('paint', () => {
   /** 打开绘制页时重置全部状态（配合 MainLayout 的 key 递增重建） */
   function reset() {
     activeTool.value = 'brush'
-    mode.value = 'vector'
+    mode.value = 'bitmap'
     fillColor.value = '#9A66FF'
     strokeColor.value = '#2d2d2d'
     fillEnabled.value = true
@@ -316,6 +341,10 @@ export const usePaintStore = defineStore('paint', () => {
     strokeWidth.value = 0
     lineWidth.value = 8
     brushSize.value = 12
+    brushMode.value = 'normal'
+    sizeMemory.normal = 12
+    sizeMemory.pixel = 12
+    sizeMemory.tile = 32
     opacity.value = 100
     colorEditing.value = false
     artboardWidth.value = DEFAULT_ARTBOARD.w
@@ -373,6 +402,7 @@ export const usePaintStore = defineStore('paint', () => {
     strokeWidth,
     lineWidth,
     brushSize,
+    brushMode,
     opacity,
     colorEditing,
     artboardWidth,

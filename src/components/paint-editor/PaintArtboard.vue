@@ -20,6 +20,7 @@ import iconZoomIn from '../../assets/icons/add-one.svg'
 const store = usePaintStore()
 
 const stageRef = ref<HTMLDivElement>()
+const artboardBoxRef = ref<HTMLDivElement>()
 const bitmapCanvas = ref<HTMLCanvasElement>()
 const vectorCanvas = ref<HTMLCanvasElement>()
 
@@ -209,10 +210,15 @@ let panStartX = 0
 let panStartY = 0
 let panBaseX = 0
 let panBaseY = 0
+/** 鼠标最后一次所在的屏幕坐标（client 空间）：笔刷光标按它定位，
+ *  缩放/平移画布时光标留在鼠标原地，不跟着画板漂移 */
+let lastPointerClient: { x: number; y: number } | null = null
 
 function onStageWheel(e: WheelEvent) {
   const rect = stageRef.value?.getBoundingClientRect()
   if (!rect) return
+  // 记录鼠标位置：缩放后光标要留在鼠标原地，而不是跟着画板坐标漂移
+  lastPointerClient = { x: e.clientX, y: e.clientY }
   // 鼠标相对舞台中心的偏移
   const mouseX = e.clientX - rect.left - rect.width / 2
   const mouseY = e.clientY - rect.top - rect.height / 2
@@ -355,6 +361,7 @@ function onStagePointerDown(e: PointerEvent) {
 }
 
 function onStagePointerMoveDraw(e: PointerEvent) {
+  lastPointerClient = { x: e.clientX, y: e.clientY }
   // 画笔/橡皮：笔刷圈跟随鼠标，画板外（灰色舞台区）同样显示（专业软件同款）
   if (showBrushCursor.value) {
     const el = e.target as Element | null
@@ -739,29 +746,89 @@ const penPolyline = computed(() => {
 })
 
 /**
- * 画笔/橡皮自绘光标圈（矢量模式，Scratch 同款画布内圈）：
- * 位于 overlay（与 artboard 同 transform）→ 位置用画板逻辑坐标、
- * 直径=brushSize 逻辑尺寸，随视图缩放屏幕尺寸自动正确（dataURL 光标超浏览器上限会失效）。
- * 用 SVG 双圆而非 div+box-shadow：阴影环在 translate 亚像素定位下会断裂成细小黑线段。
- * 注意：svg 视口不能为 0 尺寸——Chromium（Windows WebView2）会直接跳过渲染其全部
- * 子元素（WebKit/macOS 会画），因此用 2×2 视口、圆心 (1,1)，定位点回退 1px 对齐光标。
+ * 画笔/橡皮自绘光标圈（Scratch 同款画布内圈）：铺满画板的单个 SVG，viewBox = 画板逻辑坐标，
+ * 拖动时只更新圆心属性、绝不移动/位移 SVG 元素。
+ * 旧实现用「2×2 小视口 + overflow:visible + left/top 逐帧定位」，WebKit 会把环的黑色描边
+ * 渲染成残影碎片（拖动时出现细黑线，必须移动画布触发整层重绘才消失）。
+ * 直径 = brushSize 逻辑尺寸，随画板 transform 缩放（dataURL 光标超浏览器上限会失效）。
  */
-const brushCursorStyle = computed(() => {
+const brushCursorRing = computed(() => {
   const t = store.activeTool
   if (t !== 'eraser' && t !== 'brush') return null
+  if (store.eyedropperActive || store.cropMode) return null
+  // 图块笔：格子太大，任何吸附框都会显得不跟手 → 不画自绘光标，直接用系统光标
+  // （落笔仍按图块格子吸附，见 drawTileSegment）
+  if (t === 'brush' && store.mode === 'bitmap' && store.brushMode === 'tile') return null
   const c = store.cursorPos
   if (!c) return null
+  const zoom = Math.max(0.1, store.zoom)
+  // 响应依赖：缩放/平移/画板尺寸变化时重新量画板位置并重算
+  const deps = [store.panX, store.panY, store.zoom, store.artboardWidth, store.artboardHeight]
+  void deps
+  const box = artboardBoxRef.value
+  const stage = stageRef.value
+  if (!box || !stage) return null
+  const b = box.getBoundingClientRect()
+  const s = stage.getBoundingClientRect()
+  // 光标几何一律按「鼠标最后所在的屏幕位置 + 当前 transform」实时反推，
+  // 而不是用缓存下来的画板逻辑坐标：滚轮缩放后画板变了但鼠标没动，光标必须留在原地
+  const lp = lastPointerClient
+  const originX = b.left - s.left
+  const originY = b.top - s.top
+  const logicalX = lp ? (lp.x - b.left) / zoom : c.x
+  const logicalY = lp ? (lp.y - b.top) / zoom : c.y
+  // 光标线宽固定为「1 个物理像素」（高分屏上即 0.5 CSS px 的发丝线）：
+  // 与画布缩放无关，任何缩放、任何屏幕上都是同一根细线
+  const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1))
+  const hairline = 1 / dpr
+  // 像素笔：方框光标，框住的正是接下来会被涂色的方格，并对齐到物理像素栅格
+  if (t === 'brush' && store.mode === 'bitmap' && store.brushMode === 'pixel') {
+    const size = Math.max(1, Math.round(store.brushSize))
+    const half = Math.floor(size / 2)
+    const cellX = Math.round(logicalX) - half
+    const cellY = Math.round(logicalY) - half
+    const devX = Math.round((originX + cellX * zoom) * dpr)
+    const devY = Math.round((originY + cellY * zoom) * dpr)
+    const devSize = Math.max(1, Math.round(size * zoom * dpr))
+    return {
+      shape: 'square' as const,
+      /** 边线落在一个物理像素中心（+.5）：1 物理像素描边，清晰无半像素 */
+      x: (devX + 0.5) / dpr,
+      y: (devY + 0.5) / dpr,
+      r: 0,
+      size: Math.max(hairline, (devSize - 1) / dpr),
+      /** 单根细线：恒为 1 物理像素 */
+      darkWidth: hairline,
+      lightWidth: 0,
+      lightX: 0,
+      lightY: 0,
+      lightSize: 0,
+    }
+  }
   return {
-    left: `${c.x - 1}px`,
-    top: `${c.y - 1}px`,
+    shape: 'circle' as const,
+    /** 圆心直接取鼠标屏幕位置：缩放画布时光标不跟画板漂移 */
+    x: lp ? lp.x - s.left : originX + c.x * zoom,
+    y: lp ? lp.y - s.top : originY + c.y * zoom,
+    r: (store.brushSize / 2) * zoom,
+    size: 0,
+    /** 深浅双环：物理像素恒定线宽 */
+    darkWidth: 3 * hairline,
+    lightWidth: 1.5 * hairline,
+    lightX: 0,
+    lightY: 0,
+    lightSize: 0,
   }
 })
 
-/** 画笔/橡皮选中：舞台范围内隐藏系统光标，只显示自绘笔刷圈（对齐专业绘图软件） */
-const showBrushCursor = computed(() =>
-  !store.eyedropperActive &&
-  !store.cropMode &&
-  (store.activeTool === 'brush' || store.activeTool === 'eraser')
+/** 画笔/橡皮选中：舞台范围内隐藏系统光标，只显示自绘笔刷圈（对齐专业绘图软件）；
+ *  图块笔例外——不画自绘光标，保留系统光标 */
+const showBrushCursor = computed(
+  () =>
+    !store.eyedropperActive &&
+    !store.cropMode &&
+    (store.activeTool === 'brush' || store.activeTool === 'eraser') &&
+    !(store.mode === 'bitmap' && store.brushMode === 'tile')
 )
 
 function focusStage() {
@@ -1347,7 +1414,7 @@ defineExpose({
     <!-- 选区 overlay 层：与 artboard 逐像素同位同变换（复用同一 artboardStyle 计算），
          浮于矢量画布之上——选区框必须盖住两层内容 -->
     <div class="paint-overlay">
-      <div class="paint-overlay-box" :style="artboardStyle">
+      <div ref="artboardBoxRef" class="paint-overlay-box" :style="artboardStyle">
         <!-- 网格 overlay：格子尺寸与「网格尺寸」输入值一致，作为绘制/吸附参考，
              不写进画板像素；盖在内容之上、选区框之下 -->
         <svg
@@ -1618,18 +1685,6 @@ defineExpose({
             :stroke-width="1.2 * boxStrokeInv"
           />
         </svg>
-        <!-- 画笔/橡皮自绘光标圈（矢量模式；SVG 双圆 = 深浅底可见，2×2 视口 + overflow visible，
-             圆心 (1,1) 对齐定位点——0 尺寸 svg 在 Chromium/Windows 上子元素不渲染；
-             r 用画板逻辑坐标随视图正确缩放） -->
-        <svg
-          v-if="brushCursorStyle"
-          class="brush-cursor-ring"
-          :style="brushCursorStyle"
-          overflow="visible"
-        >
-          <circle cx="1" cy="1" :r="store.brushSize / 2" fill="none" stroke="rgba(0, 0, 0, 0.55)" :stroke-width="3 / Math.max(0.1, store.zoom)" />
-          <circle cx="1" cy="1" :r="store.brushSize / 2" fill="none" stroke="rgba(255, 255, 255, 0.95)" :stroke-width="1.5 / Math.max(0.1, store.zoom)" />
-        </svg>
         <!-- 手动裁切框：实线外框 + 8 个锚点 + 实时尺寸；拖拽锚点调整，回车确认 -->
         <svg
           v-if="store.cropMode && store.cropRect"
@@ -1696,6 +1751,39 @@ defineExpose({
         ></textarea>
       </div>
     </div>
+    <!-- 画笔/橡皮自绘光标：位于缩放层之外，直接按舞台屏幕像素绘制。
+         线宽永远是 1px（不受画布缩放/平移影响），也不经过画布缩放的合成器重采样，清晰不发糊 -->
+    <svg v-if="brushCursorRing && !isPanning" class="brush-cursor-ring" overflow="visible">
+      <template v-if="brushCursorRing.shape === 'square'">
+        <rect
+          :x="brushCursorRing?.x"
+          :y="brushCursorRing?.y"
+          :width="brushCursorRing?.size"
+          :height="brushCursorRing?.size"
+          fill="none"
+          stroke="rgba(0, 0, 0, 0.85)"
+          :stroke-width="brushCursorRing?.darkWidth"
+        />
+      </template>
+      <template v-else>
+        <circle
+          :cx="brushCursorRing?.x"
+          :cy="brushCursorRing?.y"
+          :r="brushCursorRing?.r"
+          fill="none"
+          stroke="rgba(0, 0, 0, 0.55)"
+          :stroke-width="brushCursorRing?.darkWidth"
+        />
+        <circle
+          :cx="brushCursorRing?.x"
+          :cy="brushCursorRing?.y"
+          :r="brushCursorRing?.r"
+          fill="none"
+          stroke="rgba(255, 255, 255, 0.95)"
+          :stroke-width="brushCursorRing?.lightWidth"
+        />
+      </template>
+    </svg>
     <!-- 拾色放大镜（Scratch 同款）：屏幕坐标跟随光标，中心准心对准取样像素；
          canvas 最近邻放大合成图，中心十字线指示精确取色点 -->
     <div
@@ -1927,13 +2015,13 @@ defineExpose({
   50% { stroke-opacity: 0.35; }
 }
 
-/* 画笔/橡皮自绘光标圈：2×2 svg（圆心 (1,1)）锚定在光标逻辑坐标，overflow visible 画圆，
-   随画板 transform 缩放（任意 zoom 屏幕尺寸正确）；SVG 双圆避免阴影环亚像素断裂。
-   视口不能为 0 尺寸：Chromium（Windows WebView2）会跳过渲染 0 尺寸 svg 的全部子元素 */
+/* 画笔/橡皮自绘光标圈：铺满画板的 SVG（viewBox = 画板逻辑坐标），随画板 transform 缩放；
+   SVG 双圆避免阴影环亚像素断裂。整块尺寸恒定，拖动时不移动元素 → 不留残影 */
 .brush-cursor-ring {
   position: absolute;
-  width: 2px;
-  height: 2px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   overflow: visible;
   pointer-events: none;
   z-index: 7;

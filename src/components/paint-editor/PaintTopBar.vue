@@ -112,8 +112,16 @@ function commitSize(axis: 'w' | 'h', e: Event) {
 
 <template>
   <div class="paint-topbar">
-    <!-- 左：矢量 | 位图 模式切换 -->
+    <!-- 左：位图 | 矢量 模式切换 -->
     <div class="mode-switch">
+      <button
+        class="mode-btn"
+        :class="{ 'mode-btn-active': store.mode === 'bitmap' }"
+        title="位图模式"
+        @click="store.setMode('bitmap')"
+      >
+        位图
+      </button>
       <button
         class="mode-btn"
         :class="{ 'mode-btn-active': store.mode === 'vector' }"
@@ -122,14 +130,6 @@ function commitSize(axis: 'w' | 'h', e: Event) {
         @click="store.setMode('vector')"
       >
         矢量
-      </button>
-      <button
-        class="mode-btn"
-        :class="{ 'mode-btn-active': store.mode === 'bitmap' }"
-        title="位图模式"
-        @click="store.setMode('bitmap')"
-      >
-        位图
       </button>
     </div>
 

@@ -221,7 +221,8 @@ onMounted(async () => {
       }
       store.artboardWidth = Math.max(1, Math.round(w))
       store.artboardHeight = Math.max(1, Math.round(h))
-      store.sizeForced = true
+      // 只有“追加新帧”才锁定到现有角色帧尺寸；编辑已有角色时仍允许改画布/裁切
+      store.sizeForced = props.openMode === 'newFrame'
       store.resetView()
 
       const dirPath = spriteDirOf(target.path)

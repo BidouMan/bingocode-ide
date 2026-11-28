@@ -232,6 +232,142 @@ export function useBitmapCanvas(
 
   // ─── 自由笔画（画笔/橡皮）───
 
+  /** 位图画笔模式：橡皮始终走普通笔迹；画笔按右侧面板选择直接/像素/图块 */
+  function brushDrawMode() {
+    return store.mode === 'bitmap' && store.activeTool === 'brush' ? store.brushMode : 'normal'
+  }
+
+  // ─── 像素/图块笔：单笔合成（对齐 Photoshop 铅笔 / Aseprite）───
+  /**
+   * 行业做法：一笔只做一次 alpha 合成。本笔覆盖的像素先以整不透明度画进独立缓冲层，
+   * 每次 move 先还原本笔底稿、再把缓冲层按当前不透明度整层压回画布。
+   * 因此笔画内部反复经过同一处也不会重复叠色（旧实现逐个方块直接叠加会留下
+   * 深浅不一的接缝/黑线）；落点走 Bresenham 整数像素网格，像素笔不做插值抗锯齿。
+   */
+  let strokeLayer: HTMLCanvasElement | null = null
+  let strokeLayerCtx: CanvasRenderingContext2D | null = null
+  /** 本笔开始前的画面快照（每次 move 先还原，避免缓冲层被反复叠加） */
+  let strokeBase: ImageData | null = null
+  /** 图块笔本笔已填过的格子（跨 move 去重，同一格一笔只填一次） */
+  let strokeTiles: Set<string> | null = null
+
+  /** 取/建本笔缓冲层（尺寸与画布后备一致，按逻辑坐标绘制） */
+  function ensureStrokeLayer(): CanvasRenderingContext2D | null {
+    const canvas = canvasRef.value
+    if (!canvas) return null
+    if (!strokeLayer || strokeLayer.width !== canvas.width || strokeLayer.height !== canvas.height) {
+      strokeLayer = makeOffscreen(canvas.width, canvas.height)
+      strokeLayerCtx = strokeLayer.getContext('2d', { willReadFrequently: true })
+    }
+    if (!strokeLayerCtx) return null
+    const { sx, sy } = pixelScale()
+    strokeLayerCtx.setTransform(sx, 0, 0, sy, 0, 0)
+    strokeLayerCtx.imageSmoothingEnabled = false
+    return strokeLayerCtx
+  }
+
+  /** 像素笔落点：Bresenham 整数网格 + 方块笔，笔迹连续且相邻点不重复淡化 */
+  function stampPixelLine(
+    c: CanvasRenderingContext2D,
+    from: { x: number; y: number },
+    to: { x: number; y: number },
+    size: number,
+    color: string,
+  ) {
+    const half = Math.floor(size / 2)
+    c.fillStyle = color
+    let x = Math.round(from.x)
+    let y = Math.round(from.y)
+    const x1 = Math.round(to.x)
+    const y1 = Math.round(to.y)
+    const dx = Math.abs(x1 - x)
+    const dy = Math.abs(y1 - y)
+    const stepX = x < x1 ? 1 : -1
+    const stepY = y < y1 ? 1 : -1
+    let err = dx - dy
+    for (;;) {
+      c.fillRect(x - half, y - half, size, size)
+      if (x === x1 && y === y1) break
+      const e2 = err * 2
+      if (e2 > -dy) {
+        err -= dy
+        x += stepX
+      }
+      if (e2 < dx) {
+        err += dx
+        y += stepY
+      }
+    }
+  }
+
+  /** 图块笔落点：把线段经过的每个固定格子整块填满（格子从画板左上角对齐） */
+  function stampTileLine(
+    c: CanvasRenderingContext2D,
+    from: { x: number; y: number },
+    to: { x: number; y: number },
+    size: number,
+    color: string,
+  ) {
+    const tiles = strokeTiles ?? (strokeTiles = new Set<string>())
+    c.fillStyle = color
+    const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y)))
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps
+      const gx = Math.floor((from.x + (to.x - from.x) * t) / size) * size
+      const gy = Math.floor((from.y + (to.y - from.y) * t) / size) * size
+      const key = `${gx},${gy}`
+      if (tiles.has(key)) continue
+      tiles.add(key)
+      c.fillRect(gx, gy, size, size)
+    }
+  }
+
+  /** 把本笔缓冲层压回画布：先还原本笔底稿，再按「一次不透明度」整层合成 */
+  function compositeStrokeLayer() {
+    const c = ctx2d()
+    const canvas = canvasRef.value
+    if (!c || !canvas || !strokeLayer || !strokeBase) return
+    c.save()
+    c.setTransform(1, 0, 0, 1, 0, 0)
+    c.putImageData(strokeBase, 0, 0)
+    c.globalAlpha = Math.max(0, Math.min(100, store.opacity)) / 100
+    c.imageSmoothingEnabled = false
+    c.drawImage(strokeLayer, 0, 0)
+    c.restore()
+    applyBackingTransform()
+  }
+
+  /** 笔画预览合成对齐浏览器帧：pointermove 只往缓冲层落点，每帧只整块合成一次 */
+  let strokePreviewRaf: number | null = null
+  function scheduleStrokePreview() {
+    if (strokePreviewRaf !== null) return
+    strokePreviewRaf = requestAnimationFrame(() => {
+      strokePreviewRaf = null
+      compositeStrokeLayer()
+    })
+  }
+  /** 立即合成挂起的一帧（起笔落点 / 收笔兜底，避免最后一段没画上） */
+  function flushStrokePreview() {
+    if (strokePreviewRaf !== null) {
+      cancelAnimationFrame(strokePreviewRaf)
+      strokePreviewRaf = null
+    }
+    compositeStrokeLayer()
+  }
+
+  /** 像素/图块笔的一段：写入缓冲层后按帧合成（不透明度只在合成时应用一次） */
+  function stampStrokeSegment(from: { x: number; y: number }, to: { x: number; y: number }) {
+    const lc = ensureStrokeLayer()
+    if (!lc) return
+    const color = rgbaCss(store.fillColor, 100)
+    if (brushDrawMode() === 'pixel') {
+      stampPixelLine(lc, from, to, Math.max(1, Math.round(store.brushSize)), color)
+    } else {
+      stampTileLine(lc, from, to, Math.max(1, Math.round(store.brushSize)), color)
+    }
+    scheduleStrokePreview()
+  }
+
   function beginFreeStroke(point: { x: number; y: number }) {
     const c = ctx2d()
     if (!c) return
@@ -241,34 +377,60 @@ export function useBitmapCanvas(
     lastPoint = point
 
     c.save()
+    const mode = brushDrawMode()
     if (store.activeTool === 'eraser') {
       c.globalCompositeOperation = 'destination-out'
       c.strokeStyle = 'rgba(0, 0, 0, 1)'
-    } else {
+      c.lineWidth = store.brushSize
+      c.lineCap = 'round'
+      c.lineJoin = 'round'
+      // 单击无移动也要留下一个圆点
+      c.beginPath()
+      c.moveTo(point.x, point.y)
+      c.lineTo(point.x + 0.01, point.y + 0.01)
+      c.stroke()
+    } else if (mode === 'normal') {
       c.strokeStyle = rgbaCss(store.fillColor, store.opacity)
+      c.lineWidth = store.brushSize
+      c.lineCap = 'round'
+      c.lineJoin = 'round'
+      // 单击无移动也要留下一个圆点
+      c.beginPath()
+      c.moveTo(point.x, point.y)
+      c.lineTo(point.x + 0.01, point.y + 0.01)
+      c.stroke()
+    } else {
+      // 像素 / 图块：本笔独立缓冲层，起笔即落第一个点
+      strokeBase = snapshot()
+      strokeTiles = null
+      const lc = ensureStrokeLayer()
+      lc?.clearRect(0, 0, store.artboardWidth, store.artboardHeight)
+      stampStrokeSegment(point, point)
+      flushStrokePreview()
     }
-    c.lineWidth = store.brushSize
-    c.lineCap = 'round'
-    c.lineJoin = 'round'
-    // 单击无移动也要留下一个圆点
-    c.beginPath()
-    c.moveTo(point.x, point.y)
-    c.lineTo(point.x + 0.01, point.y + 0.01)
-    c.stroke()
   }
 
   function continueFreeStroke(point: { x: number; y: number }) {
     const c = ctx2d()
     if (!c || !lastPoint) return
-    c.beginPath()
-    c.moveTo(lastPoint.x, lastPoint.y)
-    c.lineTo(point.x, point.y)
-    c.stroke()
+    const mode = brushDrawMode()
+    if (mode === 'normal' || store.activeTool === 'eraser') {
+      c.beginPath()
+      c.moveTo(lastPoint.x, lastPoint.y)
+      c.lineTo(point.x, point.y)
+      c.stroke()
+    } else {
+      stampStrokeSegment(lastPoint, point)
+    }
     lastPoint = point
   }
 
   function endFreeStroke() {
     ctx2d()?.restore()
+    // 收笔兜底：把还挂起的一帧立刻合成，避免最后一段没画上
+    if (strokeBase) flushStrokePreview()
+    strokeBase = null
+    strokeTiles = null
     activeOp = 'none'
     lastPoint = null
     markDirty()
@@ -1558,7 +1720,10 @@ export function useBitmapCanvas(
     if (!canvas) return
     const tool = store.activeTool
     if (tool === 'brush' || tool === 'eraser') {
-      canvas.style.cursor = 'none'
+      // 图块笔不画自绘光标（格子太大，任何边框都不跟手）→ 保留系统光标，
+      // 让用户始终知道自己鼠标在哪；落笔仍按图块格子吸附
+      const tileBrush = store.mode === 'bitmap' && tool === 'brush' && store.brushMode === 'tile'
+      canvas.style.cursor = tileBrush ? 'default' : 'none'
     } else {
       store.cursorPos = null
       if (tool === 'line' || tool === 'rect' || tool === 'ellipse' || tool === 'pen' || tool === 'fill' || tool === 'text') {
@@ -1603,7 +1768,7 @@ export function useBitmapCanvas(
     if (el) attach()
   }, { immediate: true })
 
-  watch(() => [store.activeTool, store.brushSize, store.zoom], () => {
+  watch(() => [store.activeTool, store.brushSize, store.zoom, store.brushMode], () => {
     updateCursor()
     // 缩放变化 → 变换框手柄按 1/zoom 反比重绘（保持屏幕恒定大小）
     if (store.floatActive && floatCanvas) rerenderComposite()
