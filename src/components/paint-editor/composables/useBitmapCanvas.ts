@@ -116,6 +116,8 @@ export function useBitmapCanvas(
   let activeOp: 'none' | 'free' | 'shape' = 'none'
   let strokeStart: { x: number; y: number } | null = null
   let lastPoint: { x: number; y: number } | null = null
+  /** 当前自由笔画是否为擦除（橡皮工具，或画笔右键临时擦除） */
+  let strokeErase = false
   /** 形状工具的基准快照（橡皮筋预览：每次 move 先回滚再重画） */
   let baseSnapshot: ImageData | null = null
 
@@ -330,7 +332,13 @@ export function useBitmapCanvas(
     c.save()
     c.setTransform(1, 0, 0, 1, 0, 0)
     c.putImageData(strokeBase, 0, 0)
-    c.globalAlpha = Math.max(0, Math.min(100, store.opacity)) / 100
+    if (strokeErase) {
+      // 图块擦除：用缓冲层当遮罩整块扣掉（destination-out 不受颜色影响，力度恒为全清除）
+      c.globalCompositeOperation = 'destination-out'
+      c.globalAlpha = 1
+    } else {
+      c.globalAlpha = Math.max(0, Math.min(100, store.opacity)) / 100
+    }
     c.imageSmoothingEnabled = false
     c.drawImage(strokeLayer, 0, 0)
     c.restore()
@@ -359,26 +367,38 @@ export function useBitmapCanvas(
   function stampStrokeSegment(from: { x: number; y: number }, to: { x: number; y: number }) {
     const lc = ensureStrokeLayer()
     if (!lc) return
-    const color = rgbaCss(store.fillColor, 100)
-    if (brushDrawMode() === 'pixel') {
-      stampPixelLine(lc, from, to, Math.max(1, Math.round(store.brushSize)), color)
-    } else {
+    // 擦除时 color 只作为「要清除的遮罩」用，取任意不透明色即可
+    const color = strokeErase ? '#000' : rgbaCss(store.fillColor, 100)
+    if (store.brushMode === 'tile') {
       stampTileLine(lc, from, to, Math.max(1, Math.round(store.brushSize)), color)
+    } else {
+      stampPixelLine(lc, from, to, Math.max(1, Math.round(store.brushSize)), color)
     }
     scheduleStrokePreview()
   }
 
-  function beginFreeStroke(point: { x: number; y: number }) {
+  function beginFreeStroke(point: { x: number; y: number }, erase = false) {
     const c = ctx2d()
     if (!c) return
     bakeFloatIfAny()
     pushHistory()
     activeOp = 'free'
     lastPoint = point
+    // 画笔右键 = 临时擦除（与橡皮同一条 destination-out 路径）
+    strokeErase = erase || store.activeTool === 'eraser'
 
     c.save()
     const mode = brushDrawMode()
-    if (store.activeTool === 'eraser') {
+    // 图块模式下擦除也按整格清除（与图块绘制的落笔格子完全一致）
+    const tileErase = strokeErase && store.brushMode === 'tile'
+    if (tileErase) {
+      strokeBase = snapshot()
+      strokeTiles = null
+      const lc = ensureStrokeLayer()
+      lc?.clearRect(0, 0, store.artboardWidth, store.artboardHeight)
+      stampStrokeSegment(point, point)
+      flushStrokePreview()
+    } else if (strokeErase) {
       c.globalCompositeOperation = 'destination-out'
       c.strokeStyle = 'rgba(0, 0, 0, 1)'
       c.lineWidth = store.brushSize
@@ -413,14 +433,14 @@ export function useBitmapCanvas(
   function continueFreeStroke(point: { x: number; y: number }) {
     const c = ctx2d()
     if (!c || !lastPoint) return
-    const mode = brushDrawMode()
-    if (mode === 'normal' || store.activeTool === 'eraser') {
+    // strokeBase 存在 = 本笔走缓冲层（像素/图块绘制、图块擦除），否则是普通圆头笔迹
+    if (strokeBase) {
+      stampStrokeSegment(lastPoint, point)
+    } else {
       c.beginPath()
       c.moveTo(lastPoint.x, lastPoint.y)
       c.lineTo(point.x, point.y)
       c.stroke()
-    } else {
-      stampStrokeSegment(lastPoint, point)
     }
     lastPoint = point
   }
@@ -431,6 +451,7 @@ export function useBitmapCanvas(
     if (strokeBase) flushStrokePreview()
     strokeBase = null
     strokeTiles = null
+    strokeErase = false
     activeOp = 'none'
     lastPoint = null
     markDirty()
@@ -1623,7 +1644,10 @@ export function useBitmapCanvas(
   // ─── 指针事件路由 ───
 
   function onPointerDown(e: PointerEvent) {
-    if (e.button !== 0 || store.mode !== 'bitmap') return
+    // 画笔工具下右键 = 直接擦除（专业绘图软件的常规约定；Mac 的 Ctrl+点击等同右键）
+    const rightErase =
+      store.activeTool === 'brush' && (e.button === 2 || (e.button === 0 && e.ctrlKey))
+    if ((e.button !== 0 && !rightErase) || store.mode !== 'bitmap') return
     if (store.eyedropperActive) return // 拾色模式：点击由 PaintArtboard 冒泡消费取色
     const canvas = canvasRef.value
     if (!canvas) return
@@ -1651,7 +1675,7 @@ export function useBitmapCanvas(
     if (store.activeTool === 'select') {
       startSelectionOp(point)
     } else if (FREE_TOOLS.has(store.activeTool)) {
-      beginFreeStroke(point)
+      beginFreeStroke(point, rightErase)
     } else if (SHAPE_TOOLS.has(store.activeTool)) {
       beginShape(point)
     } else if (store.activeTool === 'fill') {
@@ -1738,6 +1762,11 @@ export function useBitmapCanvas(
     if (store.mode === 'bitmap') store.cursorPos = null
   }
 
+  /** 画笔右键用于擦除：屏蔽系统右键菜单（Mac 上 Ctrl+点击同左键按下，也按右键处理） */
+  function onContextMenu(e: MouseEvent) {
+    if (store.mode === 'bitmap' && store.activeTool === 'brush') e.preventDefault()
+  }
+
   // ─── 生命周期 ───
 
   function attach() {
@@ -1750,6 +1779,7 @@ export function useBitmapCanvas(
     canvas.addEventListener('pointerup', onPointerUp)
     canvas.addEventListener('pointercancel', onPointerUp)
     canvas.addEventListener('pointerleave', onPointerLeave)
+    canvas.addEventListener('contextmenu', onContextMenu)
   }
 
   function detach() {
@@ -1760,6 +1790,7 @@ export function useBitmapCanvas(
     canvas.removeEventListener('pointerup', onPointerUp)
     canvas.removeEventListener('pointercancel', onPointerUp)
     canvas.removeEventListener('pointerleave', onPointerLeave)
+    canvas.removeEventListener('contextmenu', onContextMenu)
   }
 
   // canvas 元素在模板中必然存在（棋盘格内），挂载后绑定

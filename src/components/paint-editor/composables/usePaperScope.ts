@@ -2463,6 +2463,8 @@ export function usePaperScope(
   let eraseLast: { x: number; y: number } | null = null
   /** 起始点（补笔首尾圆用） */
   let eraseStartPt: { x: number; y: number } | null = null
+  /** 画笔右键触发的擦除手势（矢量模式）：按下→拖动→松开整段沿用擦除三件套 */
+  let rightErase = false
 
   /**
    * 擦除三件套（完全复用画笔逻辑，颜色改白色，mouseUp 时做 subtract）：
@@ -3756,7 +3758,9 @@ export function usePaperScope(
   // ─── 指针事件（自绑，坐标与位图同源）───
 
   function onPointerDown(e: PointerEvent) {
-    if (e.button !== 0 || store.mode !== 'vector' || !scope) return
+    // 画笔工具下右键 = 直接擦除（与位图模式一致的约定；矢量擦除走橡皮那套 subtract）
+    const brushRightErase = e.button === 2 && store.activeTool === 'brush'
+    if ((e.button !== 0 && !brushRightErase) || store.mode !== 'vector' || !scope) return
     if (store.eyedropperActive) return // 拾色模式：点击由 PaintArtboard 冒泡消费取色
     const p = clientToArtboard(e)
     const tool = store.activeTool
@@ -3779,7 +3783,12 @@ export function usePaperScope(
     }
 
     if (tool === 'brush') {
-      beginBrush(p)
+      if (brushRightErase) {
+        rightErase = true
+        beginErase(p)
+      } else {
+        beginBrush(p)
+      }
     } else if (tool === 'line' || tool === 'rect' || tool === 'ellipse') {
       beginShape(p, e.shiftKey)
     } else if (tool === 'pen') {
@@ -3825,11 +3834,12 @@ export function usePaperScope(
       penMove(clientToArtboard(e))
       return
     }
-    if (e.buttons !== 1) return
+    if (e.buttons !== 1 && !(rightErase && e.buttons === 2)) return
     const p = clientToArtboard(e)
     const tool = store.activeTool
     if (tool === 'brush') {
-      continueBrush(p)
+      if (rightErase) continueErase(eraseLast ?? p, p)
+      else continueBrush(p)
     } else if (tool === 'line' || tool === 'rect' || tool === 'ellipse') {
       continueShape(p, e.shiftKey)
     } else if (tool === 'eraser') {
@@ -3851,7 +3861,12 @@ export function usePaperScope(
       return
     }
     if (tool === 'brush') {
-      endBrush()
+      if (rightErase) {
+        rightErase = false
+        finishErase()
+      } else {
+        endBrush()
+      }
     } else if (tool === 'line' || tool === 'rect' || tool === 'ellipse') {
       endShape(p, e.shiftKey)
     } else if (tool === 'select') {
@@ -3893,6 +3908,16 @@ export function usePaperScope(
   function onPointerLeave() {
     store.cursorPos = null
     if (!fillDown) restoreFillPreview() // 悬停未按下 → 离开还原；按下中走指针捕获 + 拖动分支
+    // 安全兜底：右键擦除过程中异常离开画布，按收笔处理，避免残留白色擦除体
+    if (rightErase) {
+      rightErase = false
+      finishErase()
+    }
+  }
+
+  /** 画笔右键擦除：屏蔽系统右键菜单（其它工具保留默认行为） */
+  function onContextMenu(e: MouseEvent) {
+    if (store.mode === 'vector' && store.activeTool === 'brush') e.preventDefault()
   }
 
   // ─── 生命周期 ───
@@ -3994,6 +4019,7 @@ export function usePaperScope(
     canvas.addEventListener('pointerup', onPointerUp)
     canvas.addEventListener('pointercancel', onPointerUp)
     canvas.addEventListener('pointerleave', onPointerLeave)
+    canvas.addEventListener('contextmenu', onContextMenu)
     resizeObserver = new ResizeObserver(() => syncVectorView())
     resizeObserver.observe(canvas)
     updateCursor()
@@ -4010,6 +4036,7 @@ export function usePaperScope(
       canvas.removeEventListener('pointerup', onPointerUp)
       canvas.removeEventListener('pointercancel', onPointerUp)
       canvas.removeEventListener('pointerleave', onPointerLeave)
+      canvas.removeEventListener('contextmenu', onContextMenu)
       canvas.style.clipPath = ''
       store.cursorPos = null
     }
