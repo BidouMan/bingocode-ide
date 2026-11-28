@@ -1398,6 +1398,16 @@ async function generateTileThumbnails() {
   syncPaletteWithResources(batchCounts, batchEmpty)
 }
 
+// 新建 / 打开项目：图块集图片路径与素材 id 都会复用（地图目录名同名、导入的地图带着旧 id），
+// 不清这几个全局缓存，新项目的图块面板会继续显示上一个项目的切片缩略图
+watch(() => projectStore.workspaceEpoch, () => {
+  globalUrlCache.clear()
+  globalTileCache.clear()
+  imageLoadCache.clear()
+  expandedSlices = new Map()
+  void generateTileThumbnails()
+})
+
 /** 把新素材的非空图块按顺序展开进调色板；切片尺寸变化时重建该素材的成员 */
 function syncPaletteWithResources(
   counts: Map<string, number>,

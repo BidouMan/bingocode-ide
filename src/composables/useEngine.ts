@@ -386,6 +386,8 @@ export function useEngine() {
           terminalStore.flushNow()
           terminalStore.resetInputState()
           editorStore.setRunning(false)
+          // 程序自然结束也要收掉声音，否则循环音效会一直响
+          stopAllAudios()
           // 保留最后一帧画面：程序结束后画布继续显示结束时的画面
           renderStore.resetTextureLoading()
           if (terminalStore.terminalMode === 'python') {
@@ -413,9 +415,22 @@ export function useEngine() {
     )
   }
 
+  // 停止所有正在播放的声音：音频播放在前端独立于 Python 进程，
+  // 循环音效不会随程序停止 / 项目切换自动结束，必须显式全部暂停
+  function stopAllAudios() {
+    activeAudios.forEach(a => {
+      try {
+        a.pause()
+        a.currentTime = 0
+      } catch {}
+    })
+    activeAudios.clear()
+  }
+
   function cleanup() {
     unlisteners.forEach((fn) => fn())
     unlisteners = []
+    stopAllAudios()
   }
 
   async function run() {

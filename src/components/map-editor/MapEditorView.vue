@@ -316,6 +316,13 @@ watch(
 // 新建地图时设此标志跳过 watcher 的加载流程
 let skipNextPathWatch = false
 
+// 新建 / 打开项目：上一次「导入地图」若没走到 watcher（路径没变等）会留下跳过标记，
+// 它会吞掉新项目里第一次切换地图，导致编辑器一直显示上一张地图。必须清掉。
+// （进行中的读写由 workspaceEpoch 在各自入口自行拦截，这里不取消其它地图的待保存）
+watch(() => projectStore.workspaceEpoch, () => {
+  skipNextPathWatch = false
+})
+
 /** 空地图（无任何图层）默认创建一张空白图块图层，进入后可直接画图块 */
 async function ensureDefaultLayer() {
   if (mapStore.mapData.layers.length > 0) return
@@ -329,13 +336,19 @@ watch(() => mapStore.currentMapPath, async (newPath, oldPath) => {
   if (!resourceStore.maps.find(m => m.id === newPath)) return
   // 加载/切换地图期间产生的 revision 变化不应立刻回写
   autoSaveSuppressUntil = Date.now() + 1500
+  // 整个切换过程跨多个 await：若期间新建 / 打开项目，这次加载属于上一个项目，结果必须丢弃，
+  // 否则旧地图数据会盖到新项目的地图上（界面显示旧地图，随后自动保存还会把旧数据写盘）
+  const epoch = projectStore.workspaceEpoch
+  const stale = () => epoch !== projectStore.workspaceEpoch
 
   if (oldPath) {
     // 根据 UUID 找到旧地图的名称，用名称路径保存（名称可能已被重命名）
     const oldItem = resourceStore.maps.find(m => m.id === oldPath)
     if (oldItem) await saveMapToProject(oldItem.name)
+    if (stale()) return
   }
   const loaded = await loadMapFromProject(newPath)
+  if (stale()) return
   // 无论加载成功或创建空地图，都确保 item.path 指向地图目录（供缩略图使用）
   const mapItem = resourceStore.maps.find(m => m.id === newPath)
   if (mapItem && projectStore.root) {
@@ -350,6 +363,7 @@ watch(() => mapStore.currentMapPath, async (newPath, oldPath) => {
     }
   }
   if (mapReady) await ensureDefaultLayer()
+  if (stale()) return
   // 载入流程本身会 bump 各 revision，这里把签名对齐，避免刚打开就触发一次自动保存
   lastSavedSignal = dataSignal()
 })

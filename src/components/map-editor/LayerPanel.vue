@@ -154,6 +154,13 @@ watch(() => mapStore.mapLoadCount, () => {
     refreshThumbs()
   }, 300)
 })
+// 新建 / 打开项目：项目内相对路径会复用（地图1/images/...），
+// 不清 URL 缓存与已生成的缩略图，新地图的图层会一直显示上一个项目的画面
+watch(() => projectStore.workspaceEpoch, () => {
+  urlCache.clear()
+  thumbUrls.value = new Map()
+  refreshThumbs()
+})
 // 图层增删后补齐缩略图：只算新增图层的，已有图层不用重画整张地图
 watch(() => mapStore.mapData.layers.length, () => refreshThumbs(true))
 // 图块绘制后等 Pixi 渲染完成再取该图层缩略图

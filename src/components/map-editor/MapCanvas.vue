@@ -708,6 +708,8 @@ interface ImagePaintSession {
   snapshot: ImageData | null
   dirty: boolean
   savePath: string
+  /** 会话所属的工作区代次：切换项目后绝不能把旧地图的绘制结果写进新项目 */
+  epoch: number
 }
 
 let paintSession: ImagePaintSession | null = null
@@ -1805,6 +1807,7 @@ async function startPaintSession(): Promise<boolean> {
       // 原图丢失时也要立刻落盘，把图层指向的文件名修正到新文件
       dirty: geometryChanged || !source,
       savePath: pickPaintSavePath(img.imagePath, layerId),
+      epoch: projectStore.workspaceEpoch,
     }
     if (sprite) bindPaintTexture(sprite, img)
     if (geometryChanged || !source) schedulePaintSave()
@@ -2357,6 +2360,9 @@ async function flushPaintSave(session: ImagePaintSession, finalize: boolean) {
   session.dirty = false
   const root = projectStore.root
   if (!root) return
+  // 会话属于创建时的项目：期间新建 / 打开项目后不能再写盘，
+  // 默认项目目录路径完全相同，写下去会把旧地图的绘制结果塞进新项目的同名目录
+  if (session.epoch !== projectStore.workspaceEpoch) return
   // 这张地图已被从素材列表删除：绝不能再落盘，否则会把删掉的地图目录（含 images）重新造出来
   if (!resourceStore.maps.some(m => m.name === session.mapName)) return
   try {
@@ -2734,8 +2740,11 @@ async function writeVectorBaseFile(canvas: HTMLCanvasElement, fileName: string):
   const root = projectStore.root
   if (!root) return null
   const mapName = mapStore.mapData.name
+  // 工作区代次：toBlob 是异步的，期间切项目后不能再把旧地图的底稿写进新项目目录
+  const epoch = projectStore.workspaceEpoch
   const blob: Blob | null = await new Promise(r => canvas.toBlob(r, 'image/png'))
   if (!blob) return null
+  if (epoch !== projectStore.workspaceEpoch) return null
   const path = `assets/maps/${mapName}/images/${fileName}`
   try {
     await invoke('create_dir', { path: `${root}/assets/maps/${mapName}/images` })
@@ -4114,6 +4123,29 @@ watch(
     }
   }
 )
+
+/**
+ * 丢弃所有按「项目内相对路径 / 素材 id」缓存的图片与纹理。
+ * 新项目会复用同名地图目录（地图1/images/绘制地图.png），路径与旧项目完全一致；
+ * 只靠 mapLoadCount 判断换图并不能让这些缓存失效，于是新地图会画出上一个项目的画面。
+ * 新建 / 打开项目（workspaceEpoch 变化）、删除地图（同名目录之后可能被复用）时整体清空。
+ */
+function clearAssetCaches() {
+  resolvedPathCache.clear()
+  sourceImageCache.clear()
+  tileTextures.clear()
+  vectorLayerCache.clear()
+  layerRenderKeys.clear()
+  renderedTileGids.clear()
+  // 渲染结构标记一并重置：清掉纹理后下一次必须完整重建，不能沿用旧签名跳过渲染
+  lastRenderStructureKey = ''
+  lastStructureLayerIds = new Set()
+  lastRenderMapLoadCount = -1
+}
+
+watch(() => projectStore.workspaceEpoch, () => {
+  clearAssetCaches()
+})
 
 // 切换地图时清理所有选中状态、变换框、拖拽状态
 async function resetCanvasState() {

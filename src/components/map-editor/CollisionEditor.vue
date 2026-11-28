@@ -115,6 +115,14 @@ async function preloadImage() {
   }
 }
 
+// 新建 / 打开项目：相对路径会复用（地图目录名与素材名相同），必须丢弃旧图片缓存
+watch(() => projectStore.workspaceEpoch, () => {
+  resolvedPathCache.clear()
+  cachedImage = null
+  cachedImagePath = ''
+  void preloadImage()
+})
+
 function render() {
   if (!canvasRef.value || !ctx) return
   const canvas = canvasRef.value

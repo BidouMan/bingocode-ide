@@ -338,6 +338,19 @@ function resetEditorWorkspaces() {
   mapThumbnails.value = {}
   spriteThumbnails.value = {}
   terminalStore.clear()
+  resetPaintTargets()
+}
+
+/**
+ * 新建 / 打开项目时绘制页可能还挂着上一个项目的目标（地图图像 / 角色）。
+ * 不清掉的话保存会按旧的名字写进新项目的同名目录，凭空造出一份不属于新项目的地图。
+ * 项目已切换，画板内容也不再属于任何项目，直接丢弃并回到主页面。
+ */
+function resetPaintTargets() {
+  mapPaintTarget.value = null
+  mapPaintNewMap.value = false
+  paintTarget.value = null
+  if (currentPage.value === 6) switchPage(0)
 }
 
 /**
@@ -1711,6 +1724,9 @@ function deleteMapFromContext(id: string) {
   // 否则它会继续对着已删除的目录绘制，绘制写盘会把删掉的目录重新造出来
   const wasOpen = mapStore.currentMapPath === id
   resourceStore.removeItem(id, 'map')
+  // 目录已删除，之后的「新建 / 绘制地图」可能复用同名目录（地图N）：
+  // 侧车标记一次工作区变更，让编辑器丢掉该路径的图片缓存，避免新地图显示旧画面
+  projectStore.bumpWorkspaceEpoch()
   if (selectedResource.value === id) {
     selectedResource.value = resourceStore.maps.length > 0 ? resourceStore.maps[0].id : null
   }
@@ -1799,28 +1815,43 @@ function startSpriteRename(id: string) {
   }))
 }
 
-async function migrateSpriteDir(oldName: string, newName: string): Promise<string | null> {
-  if (!projectStore.root) return null
+// 角色改名：返回 ok=false 表示磁盘迁移失败（目标已存在 / 无权限），此时不能改内存路径，
+// 否则 item.path 会指向别人的角色目录，编辑后自动保存会覆盖掉那个角色的内容
+async function migrateSpriteDir(oldName: string, newName: string): Promise<{ ok: boolean; path: string | null }> {
+  if (!projectStore.root) return { ok: false, path: null }
   const base = `${projectStore.root}/assets/sprites`
   try {
-    // .bgs 角色：目录形式，整体改名
+    // .bgs / .bsf 角色：目录形式，整体改名
     const oldDir = `${base}/${oldName}`
     if (await invoke<boolean>('path_exists', { path: oldDir })) {
-      await invoke('rename_path', { oldPath: oldDir, newPath: `${base}/${newName}` })
-      return `${base}/${newName}`
+      const newDir = `${base}/${newName}`
+      if (await invoke<boolean>('path_exists', { path: newDir })) {
+        console.warn('[MainLayout] 目标角色目录已存在，放弃改名:', newDir)
+        return { ok: false, path: null }
+      }
+      await invoke('rename_path', { oldPath: oldDir, newPath: newDir })
+      return { ok: true, path: newDir }
     }
     // 图片角色：文件形式（保留原扩展名），按扩展名逐个尝试改名
     for (const ext of ['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp']) {
       const oldFile = `${base}/${oldName}${ext}`
       if (await invoke<boolean>('path_exists', { path: oldFile })) {
-        await invoke('rename_path', { oldPath: oldFile, newPath: `${base}/${newName}${ext}` })
-        return `${base}/${newName}${ext}`
+        const newFile = `${base}/${newName}${ext}`
+        // macOS 的 rename 会静默覆盖同名文件（Windows 会失败），必须先挡住
+        if (await invoke<boolean>('path_exists', { path: newFile })) {
+          console.warn('[MainLayout] 目标角色文件已存在，放弃改名:', newFile)
+          return { ok: false, path: null }
+        }
+        await invoke('rename_path', { oldPath: oldFile, newPath: newFile })
+        return { ok: true, path: newFile }
       }
     }
+    // 磁盘上本来就没有（只有内存记录）：改名本身是安全的
+    return { ok: true, path: null }
   } catch (e) {
     console.error('[MainLayout] 迁移角色资源失败:', e)
+    return { ok: false, path: null }
   }
-  return null
 }
 
 function confirmSpriteRename() {
@@ -1828,16 +1859,19 @@ function confirmSpriteRename() {
   const val = spriteRenameValue.value.trim()
   if (!val) { spriteRenameId.value = null; return }
 
-  const item = resourceStore.sprites.find(i => i.id === spriteRenameId.value)
+  const renameId = spriteRenameId.value
+  const item = resourceStore.sprites.find(i => i.id === renameId)
   const oldName = item?.name
   if (!item || !oldName || oldName === val) { spriteRenameId.value = null; return }
 
-  // 先执行磁盘迁移，再改名字
-  migrateSpriteDir(oldName, val).then((newPath) => {
-    resourceStore.renameItem(spriteRenameId.value!, val)
+  // 先执行磁盘迁移，再改名字（立即收掉输入框，避免回车 + blur 触发两次迁移）
+  spriteRenameId.value = null
+  migrateSpriteDir(oldName, val).then((res) => {
+    if (!res.ok) return
+    resourceStore.renameItem(renameId, val)
     // 优先用迁移返回的真实路径（图片角色带扩展名）
-    if (newPath) {
-      item.path = newPath
+    if (res.path) {
+      item.path = res.path
     } else if (projectStore.root) {
       item.path = `${projectStore.root}/assets/sprites/${val}`
     }
@@ -1845,7 +1879,6 @@ function confirmSpriteRename() {
     if (paintTarget.value?.id === item.id) {
       paintTarget.value = { id: item.id, name: val, path: item.path }
     }
-    spriteRenameId.value = null
   })
 }
 
@@ -2027,22 +2060,31 @@ function startSoundRename(id: string) {
   }))
 }
 
-// 声音是单文件资源：按支持的扩展名逐个尝试改名，返回新路径
-async function migrateSoundFile(oldName: string, newName: string): Promise<string | null> {
-  if (!projectStore.root) return null
+// 声音是单文件资源：按支持的扩展名逐个尝试改名。
+// ok=false 表示迁移失败（目标已存在 / 无权限），调用方不能改内存名字
+async function migrateSoundFile(oldName: string, newName: string): Promise<{ ok: boolean; path: string | null }> {
+  if (!projectStore.root) return { ok: false, path: null }
   const base = `${projectStore.root}/assets/sounds`
   try {
     for (const ext of ['.wav', '.mp3', '.ogg']) {
       const oldFile = `${base}/${oldName}${ext}`
       if (await invoke<boolean>('path_exists', { path: oldFile })) {
-        await invoke('rename_path', { oldPath: oldFile, newPath: `${base}/${newName}${ext}` })
-        return `${base}/${newName}${ext}`
+        const newFile = `${base}/${newName}${ext}`
+        // macOS 的 rename 会静默覆盖同名声音文件（Windows 会失败），必须先挡住
+        if (await invoke<boolean>('path_exists', { path: newFile })) {
+          console.warn('[MainLayout] 目标声音文件已存在，放弃改名:', newFile)
+          return { ok: false, path: null }
+        }
+        await invoke('rename_path', { oldPath: oldFile, newPath: newFile })
+        return { ok: true, path: newFile }
       }
     }
+    // 磁盘上本来就没有（只有内存记录）：改名本身是安全的
+    return { ok: true, path: null }
   } catch (e) {
     console.error('[MainLayout] 迁移声音文件失败:', e)
+    return { ok: false, path: null }
   }
-  return null
 }
 
 function confirmSoundRename() {
@@ -2050,15 +2092,17 @@ function confirmSoundRename() {
   const val = soundRenameValue.value.trim()
   if (!val) { soundRenameId.value = null; return }
 
-  const item = resourceStore.sounds.find(i => i.id === soundRenameId.value)
+  const renameId = soundRenameId.value
+  const item = resourceStore.sounds.find(i => i.id === renameId)
   const oldName = item?.name
   if (!item || !oldName || oldName === val) { soundRenameId.value = null; return }
 
-  // 先执行磁盘迁移，再改名字
-  migrateSoundFile(oldName, val).then((newPath) => {
-    resourceStore.renameItem(item.id, val)
-    if (newPath) item.path = newPath
-    soundRenameId.value = null
+  // 先执行磁盘迁移，再改名字（立即收掉输入框，避免回车 + blur 触发两次迁移）
+  soundRenameId.value = null
+  migrateSoundFile(oldName, val).then((res) => {
+    if (!res.ok) return
+    resourceStore.renameItem(renameId, val)
+    if (res.path) item.path = res.path
   })
 }
 

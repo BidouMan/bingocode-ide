@@ -20,6 +20,16 @@ export const useProjectStore = defineStore('project', () => {
   const codeDirty = ref(false)
   const resourceDirty = ref(false)
   const initialized = ref(false)
+  /**
+   * 工作区版本号：新建 / 打开项目时递增。
+   * 各编辑器按「项目内相对路径 / 素材 id」缓存的图片、纹理必须监听它并整体丢弃：
+   * 新项目会复用同名地图目录（地图1/images/绘制地图.png），路径与旧项目完全相同，
+   * 不清缓存就会把上一个项目的画面画到新地图上（缩略图是新的、进去却是旧图）。
+   */
+  const workspaceEpoch = ref(0)
+  function bumpWorkspaceEpoch() {
+    workspaceEpoch.value++
+  }
 
   const projectName = computed(() => name.value || '未命名项目')
   const isDirty = computed(() => codeDirty.value || resourceDirty.value)
@@ -29,6 +39,7 @@ export const useProjectStore = defineStore('project', () => {
     name.value = projectName
     codeDirty.value = false
     resourceDirty.value = false
+    bumpWorkspaceEpoch()
   }
 
   async function initProject() {
@@ -40,6 +51,7 @@ export const useProjectStore = defineStore('project', () => {
       // 多窗口时目录名可能是 default-2 等，按实际目录名显示
       name.value = baseName(projectRoot) || 'default'
       initialized.value = true
+      bumpWorkspaceEpoch()
       return projectRoot
     } catch (e) {
       console.error('[Project] 初始化失败:', e)
@@ -54,6 +66,7 @@ export const useProjectStore = defineStore('project', () => {
     bingoPath.value = null
     codeDirty.value = false
     resourceDirty.value = false
+    bumpWorkspaceEpoch()
     return projectRoot
   }
 
@@ -157,6 +170,7 @@ export const useProjectStore = defineStore('project', () => {
       name.value = fileName
       codeDirty.value = false
       resourceDirty.value = false
+      bumpWorkspaceEpoch()
       return true
     } catch (e) {
       console.error('[Project] 打开项目失败:', e)
@@ -189,6 +203,8 @@ export const useProjectStore = defineStore('project', () => {
     codeDirty,
     resourceDirty,
     initialized,
+    workspaceEpoch,
+    bumpWorkspaceEpoch,
     projectName,
     isDirty,
     setProject,

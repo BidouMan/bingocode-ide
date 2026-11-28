@@ -48,11 +48,16 @@ export function useMapPersistence(options: MapPersistenceOptions) {
       return
     }
 
+    // 工作区代次：序列化是异步的，期间用户可能新建 / 打开项目。
+    // 默认项目目录每次都复用同一路径，若不在写盘前比对代次，
+    // 上一个项目的地图会被写进新项目的同名目录，新地图打开就变成旧地图。
+    const epoch = projectStore.workspaceEpoch
     const dirPath = mapDirPath(name)
     const savePath = mapJsonPath(name)
     try {
       // 大图 / 多图层时序列化很重：交给 Worker，主线程保持流畅
       const json = await serializeMapAsync(mapStore.mapData)
+      if (epoch !== projectStore.workspaceEpoch) return
       // 原子写入（参考 Blender / Unreal 的写临时文件再替换）：
       // 先写 .tmp，再重命名覆盖正式文件，避免写盘途中崩溃导致 map.json 损坏
       const tmpPath = `${savePath}.tmp`
@@ -67,6 +72,7 @@ export function useMapPersistence(options: MapPersistenceOptions) {
 
       // 同时生成 thumbnail.png 快照（等待画面重建完成后再截图）
       const thumbDataUrl = await options.getThumbnailDataUrl()
+      if (epoch !== projectStore.workspaceEpoch) return
       if (thumbDataUrl && thumbDataUrl.startsWith('data:image/')) {
         const base64 = thumbDataUrl.split(',')[1]
         const raw = Uint8Array.from(atob(base64), c => c.charCodeAt(0))
