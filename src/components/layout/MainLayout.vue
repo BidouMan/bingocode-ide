@@ -38,6 +38,7 @@ import PythonHelpPanel from '../help/PythonHelpPanel.vue'
 import AiChatPanel from '../help/AiChatPanel.vue'
 import { openHelpDocs } from '../help/HelpDocsOpener'
 import PluginManager from '../common/PluginManager.vue'
+import AccountManagerDialog from '../common/AccountManagerDialog.vue'
 import UpdateDialog from '../common/UpdateDialog.vue'
 import FileExplorer from '../file-explorer/FileExplorer.vue'
 import SnippetPanel from '../sidebar/SnippetPanel.vue'
@@ -228,6 +229,7 @@ const selectedResource = ref<string | null>(null)
 const helpVisible = ref(false)
 const aiChatVisible = ref(false)
 const pluginManagerVisible = ref(false)
+const accountManagerVisible = ref(false)
 const ideExplorerVisible = ref(true)
 const hasUpdate = ref(false)
 const ideActivePanel = ref<'files' | 'search' | 'outline' | 'snippets' | 'learn'>('files')
@@ -2499,6 +2501,11 @@ function spriteDisplayName(name: string) {
           <span>设置</span>
         </button>
         <div v-show="settingsMenuVisible" class="file-menu-dropdown settings-menu">
+          <!-- 账户管理：不同学生分别记录 API 学习进度 -->
+          <button class="file-menu-item" @click="accountManagerVisible = true; closeSettingsMenu()">
+            账户管理
+          </button>
+          <div class="settings-divider"></div>
           <!-- 渲染模式 -->
           <div class="settings-item-group" @mouseenter="openSettingsSubmenu('renderMode')" @mouseleave="settingsSubmenu = null">
             <div class="file-menu-item settings-menu-item">
@@ -3113,6 +3120,7 @@ function spriteDisplayName(name: string) {
 
     <!-- 插件库弹窗 -->
     <PluginManager v-if="pluginManagerVisible" @close="pluginManagerVisible = false" />
+    <AccountManagerDialog v-if="accountManagerVisible" @close="accountManagerVisible = false" />
 
     <!-- 更新提示 -->
     <UpdateDialog />

@@ -1,10 +1,17 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import iconRightArrow from '../../assets/icons/right_arrow.svg'
+import iconSettings from '../../assets/icons/icon--settings.svg'
 import apiHelpData from '../../data/apiHelp.json'
 import { openHelpDocs } from './HelpDocsOpener'
+import CustomSelect from '../common/CustomSelect.vue'
+import {
+  useAccountsStore,
+  apiSelectionStorageKey,
+  LEGACY_API_SELECTION_KEY,
+} from '../../stores/accounts'
 
-defineProps<{ visible: boolean }>()
+const props = defineProps<{ visible: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 
 // ─── 面板宽度：可左右拖动调整，并记住上次宽度 ───
@@ -62,6 +69,21 @@ onBeforeUnmount(stopResize)
 const expandedCards = ref<Record<string, boolean>>({})
 const activeCategory = ref(0)
 const searchQuery = ref('')
+const settingsVisible = ref(false)
+
+// 学生账户：不同账户各自保存一份 API 勾选记录
+const accountsStore = useAccountsStore()
+const accountOptions = computed(() =>
+  accountsStore.accounts.map(a => ({ label: a.name, value: a.id }))
+)
+
+// 关闭帮助面板时一并关闭设置面板，避免遗留浮层
+watch(
+  () => props.visible,
+  v => {
+    if (!v) settingsVisible.value = false
+  }
+)
 
 // 卡片各自独立展开/收起，切换卡片不会让已展开的卡片自动关闭
 function toggleCard(ci: number, fi: number) {
@@ -135,21 +157,140 @@ function getBadgeColor(type?: string) {
   }
 }
 
-const filteredCategories = computed(() => {
-  if (!searchQuery.value.trim()) return categories
+// ─── API 显示设置：勾选后才显示；默认账户显示全部，其他账户默认不勾选 ───
+function apiKey(catName: string, label: string) {
+  return `${catName}::${label}`
+}
 
-  const query = searchQuery.value.toLowerCase()
+function allApiKeys(): Set<string> {
+  const keys = new Set<string>()
+  for (const cat of categories) {
+    for (const f of cat.funcs) keys.add(apiKey(cat.name, f.label))
+  }
+  return keys
+}
+
+function loadSelection(accountId: string): Set<string> {
+  try {
+    const key = apiSelectionStorageKey(accountId)
+    let raw = localStorage.getItem(key)
+    // 升级迁移：旧版全局勾选记录归到当前账户一次
+    if (raw === null) {
+      const legacy = localStorage.getItem(LEGACY_API_SELECTION_KEY)
+      if (legacy !== null) {
+        raw = legacy
+        localStorage.setItem(key, legacy)
+        localStorage.removeItem(LEGACY_API_SELECTION_KEY)
+      }
+    }
+    // 默认账户还没有自己的勾选记录时，显示全部 API
+    if (raw === null) {
+      const account = accountsStore.accounts.find(a => a.id === accountId)
+      return account?.isDefault ? allApiKeys() : new Set()
+    }
+    const arr = JSON.parse(raw)
+    return new Set(Array.isArray(arr) ? arr.filter((k): k is string => typeof k === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+const selectedApis = ref<Set<string>>(loadSelection(accountsStore.activeAccountId))
+
+// 勾选变化后卡片索引会变，先全部收起，避免展开到错误的卡片
+watch(selectedApis, () => {
+  expandedCards.value = {}
+})
+
+// 切换账户后载入该账户自己的勾选记录
+watch(
+  () => accountsStore.activeAccountId,
+  accountId => {
+    selectedApis.value = loadSelection(accountId)
+    expandedCards.value = {}
+    activeCategory.value = 0
+  }
+)
+
+function saveSelection() {
+  localStorage.setItem(
+    apiSelectionStorageKey(accountsStore.activeAccountId),
+    JSON.stringify([...selectedApis.value])
+  )
+}
+
+function isSelected(catName: string, label: string) {
+  return selectedApis.value.has(apiKey(catName, label))
+}
+
+function toggleApi(catName: string, label: string) {
+  const next = new Set(selectedApis.value)
+  const key = apiKey(catName, label)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  selectedApis.value = next
+  saveSelection()
+}
+
+function categorySelectedCount(cat: HelpCategory) {
+  return cat.funcs.reduce((n, f) => n + (isSelected(cat.name, f.label) ? 1 : 0), 0)
+}
+
+// 整组勾选 / 取消勾选
+function toggleCategory(cat: HelpCategory) {
+  const next = new Set(selectedApis.value)
+  const allSelected = categorySelectedCount(cat) === cat.funcs.length
+  for (const f of cat.funcs) {
+    const key = apiKey(cat.name, f.label)
+    if (allSelected) next.delete(key)
+    else next.add(key)
+  }
+  selectedApis.value = next
+  saveSelection()
+}
+
+const allApiCount = computed(() => categories.reduce((n, cat) => n + cat.funcs.length, 0))
+const selectedCount = computed(() =>
+  categories.reduce((n, cat) => n + categorySelectedCount(cat), 0)
+)
+const hasSelection = computed(() => selectedCount.value > 0)
+
+function selectAllApis() {
+  const next = new Set<string>()
+  for (const cat of categories) {
+    for (const f of cat.funcs) next.add(apiKey(cat.name, f.label))
+  }
+  selectedApis.value = next
+  saveSelection()
+}
+
+function clearAllApis() {
+  selectedApis.value = new Set()
+  saveSelection()
+}
+
+// 只显示已勾选 + 匹配搜索的 API；整组没有内容时连分类一起隐藏
+const filteredCategories = computed(() => {
+  const query = searchQuery.value.trim().toLowerCase()
   return categories
     .map(cat => ({
       ...cat,
-      funcs: cat.funcs.filter(
-        f =>
+      funcs: cat.funcs.filter(f => {
+        if (!isSelected(cat.name, f.label)) return false
+        if (!query) return true
+        return (
           f.label.toLowerCase().includes(query) ||
           f.desc.toLowerCase().includes(query) ||
           f.code.toLowerCase().includes(query)
-      ),
+        )
+      }),
     }))
     .filter(cat => cat.funcs.length > 0)
+})
+
+// 勾选变化后分类数量会变，避免高亮到不存在的分类
+watch(filteredCategories, list => {
+  if (activeCategory.value >= list.length) activeCategory.value = 0
 })
 </script>
 
@@ -172,11 +313,25 @@ const filteredCategories = computed(() => {
                 </svg>
               </button>
             </div>
-            <button class="help-close-btn" @click="emit('close')">
-              <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-                <path d="M1 1L13 13M13 1L1 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-              </svg>
-            </button>
+            <div class="help-header-actions">
+              <!-- 切换学生账户：每个账户显示自己勾选的 API -->
+              <CustomSelect
+                class="help-account-select"
+                :model-value="accountsStore.activeAccountId"
+                :options="accountOptions"
+                title="切换学生账户"
+                @update:model-value="accountsStore.setActiveAccount"
+              />
+              <!-- API 显示设置：勾选要显示的 API -->
+              <button class="help-close-btn" title="API 显示设置" @click="settingsVisible = true">
+                <img :src="iconSettings" class="help-settings-icon" width="16" height="16" />
+              </button>
+              <button class="help-close-btn" title="关闭" @click="emit('close')">
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                  <path d="M1 1L13 13M13 1L1 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                </svg>
+              </button>
+            </div>
           </div>
 
           <!-- 搜索框 -->
@@ -261,12 +416,87 @@ const filteredCategories = computed(() => {
                 </div>
               </div>
 
+              <!-- 还没有勾选任何 API -->
+              <div v-if="!hasSelection" class="help-empty">
+                <img :src="iconSettings" class="help-empty-icon" width="32" height="32" />
+                <span class="help-empty-title">还没有选择任何 API</span>
+                <span class="help-empty-tip">点击右上角的设置按钮，勾选你学过的 API 后就会显示在这里。</span>
+                <button class="help-empty-btn" @click="settingsVisible = true">去选择 API</button>
+              </div>
               <!-- 无搜索结果 -->
-              <div v-if="filteredCategories.length === 0" class="help-empty">
+              <div v-else-if="filteredCategories.length === 0" class="help-empty">
                 <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="1.5">
                   <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
                 </svg>
                 <span>没有找到匹配的内容</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+
+  <!-- API 显示设置：独立面板 -->
+  <Teleport to="body">
+    <Transition name="api-settings-fade">
+      <div
+        v-if="visible && settingsVisible"
+        class="api-settings-overlay"
+        @click.self="settingsVisible = false"
+      >
+        <div class="api-settings-panel">
+          <div class="api-settings-header">
+            <div class="api-settings-title-row">
+              <img :src="iconSettings" width="18" height="18" />
+              <span class="api-settings-title">API 显示设置</span>
+              <span class="api-settings-count">已选 {{ selectedCount }} / {{ allApiCount }}</span>
+            </div>
+            <button class="help-close-btn" title="关闭" @click="settingsVisible = false">
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                <path d="M1 1L13 13M13 1L1 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="api-settings-toolbar">
+            <span class="api-settings-hint">勾选你学过的 API，未勾选的不会显示在帮助面板里。</span>
+            <div class="api-settings-actions">
+              <button class="api-settings-action" @click="selectAllApis">全选</button>
+              <button class="api-settings-action" @click="clearAllApis">清空</button>
+            </div>
+          </div>
+
+          <div class="api-settings-body">
+            <div v-for="cat in categories" :key="cat.name" class="api-settings-group">
+              <div class="api-settings-group-header">
+                <span class="help-sidebar-dot" :style="{ background: cat.color }"></span>
+                <span class="api-settings-group-name" :style="{ color: cat.color }">{{ cat.name }}</span>
+                <span class="api-settings-group-count">{{ categorySelectedCount(cat) }}/{{ cat.funcs.length }}</span>
+                <button class="api-settings-group-all" @click="toggleCategory(cat)">
+                  {{ categorySelectedCount(cat) === cat.funcs.length ? '取消全选' : '全选' }}
+                </button>
+              </div>
+              <div class="api-settings-list">
+                <label
+                  v-for="func in cat.funcs"
+                  :key="func.label"
+                  class="api-settings-item"
+                  :class="{ 'api-settings-item-on': isSelected(cat.name, func.label) }"
+                >
+                  <input
+                    type="checkbox"
+                    class="api-settings-input"
+                    :checked="isSelected(cat.name, func.label)"
+                    @change="toggleApi(cat.name, func.label)"
+                  />
+                  <span class="api-settings-box" aria-hidden="true">
+                    <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+                      <path d="M2 6.2 4.8 9 10 3.4" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </span>
+                  <span class="api-settings-label">{{ func.label }}</span>
+                </label>
               </div>
             </div>
           </div>
@@ -340,6 +570,8 @@ const filteredCategories = computed(() => {
 .help-title-link:hover { color: #5BFB84; background: var(--bg-hover); }
 .help-title-link-icon { display: block; flex-shrink: 0; opacity: 0.65; transition: opacity 0.15s; }
 .help-title-link:hover .help-title-link-icon { opacity: 1; }
+.help-header-actions { display: flex; align-items: center; gap: 4px; }
+.help-account-select { width: 90px; flex-shrink: 0; }
 .help-close-btn {
   display: flex; align-items: center; justify-content: center;
   width: 28px; height: 28px;
@@ -347,6 +579,8 @@ const filteredCategories = computed(() => {
   color: var(--text-secondary); cursor: pointer; transition: all 0.15s;
 }
 .help-close-btn:hover {   background: var(--bg-hover); color: white; }
+.help-settings-icon { display: block; opacity: 0.65; transition: opacity 0.15s; }
+.help-close-btn:hover .help-settings-icon { opacity: 1; }
 
 /* ── 搜索框 ── */
 .help-search {
@@ -500,5 +734,119 @@ const filteredCategories = computed(() => {
   align-items: center; justify-content: center;
   gap: 12px; padding: 60px 20px;
   color: var(--text-muted); font-size: 13px;
+  text-align: center;
 }
+.help-empty-icon { opacity: 0.5; }
+.help-empty-title { font-size: 14px; font-weight: 600; color: rgb(200, 200, 200); }
+.help-empty-tip { font-size: 12.5px; line-height: 1.7; max-width: 220px; }
+.help-empty-btn {
+  margin-top: 4px; padding: 6px 16px;
+  background: #4B9B5C; border: none; border-radius: 6px;
+  color: #fff; font-size: 13px; font-family: inherit;
+  cursor: pointer; transition: background 0.15s;
+}
+.help-empty-btn:hover { background: #5bc772; }
+
+/* ── API 显示设置面板 ── */
+.api-settings-fade-enter-active,
+.api-settings-fade-leave-active { transition: opacity 0.18s ease; }
+.api-settings-fade-enter-active .api-settings-panel,
+.api-settings-fade-leave-active .api-settings-panel { transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1); }
+.api-settings-fade-enter-from,
+.api-settings-fade-leave-to { opacity: 0; }
+.api-settings-fade-enter-from .api-settings-panel,
+.api-settings-fade-leave-to .api-settings-panel { transform: scale(0.96); }
+
+.api-settings-overlay {
+  position: fixed; inset: 0; z-index: 9500;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.5);
+}
+.api-settings-panel {
+  display: flex; flex-direction: column;
+  width: 640px; max-width: 92vw; max-height: 82vh;
+  background: var(--bg-root);
+  border: 1px solid var(--border-light); border-radius: 10px;
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+.api-settings-header {
+  display: flex; align-items: center; justify-content: space-between;
+  height: 44px; min-height: 44px; padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+.api-settings-title-row { display: flex; align-items: center; gap: 8px; }
+.api-settings-title { font-size: 14px; font-weight: 600; color: #fff; }
+.api-settings-count { font-size: 12px; color: var(--text-muted); }
+.api-settings-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.api-settings-hint { font-size: 12px; color: var(--text-muted); }
+.api-settings-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.api-settings-action {
+  padding: 4px 12px;
+  background: transparent; border: 1px solid var(--border-light); border-radius: 5px;
+  color: var(--text-secondary); font-size: 12px; font-family: inherit;
+  cursor: pointer; transition: all 0.15s;
+}
+.api-settings-action:hover { background: var(--bg-hover); color: #fff; }
+
+.api-settings-body {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: 14px 16px 18px;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start; gap: 16px 20px;
+}
+.api-settings-body::-webkit-scrollbar { width: 6px; }
+.api-settings-body::-webkit-scrollbar-track { background: transparent; }
+.api-settings-body::-webkit-scrollbar-thumb { background: rgb(60, 63, 70); border-radius: 3px; }
+
+.api-settings-group { min-width: 0; }
+.api-settings-group-header {
+  display: flex; align-items: center; gap: 6px;
+  padding-bottom: 6px; margin-bottom: 4px;
+  border-bottom: 1px solid var(--border-light);
+}
+.api-settings-group-name { font-size: 13px; font-weight: 700; white-space: nowrap; }
+.api-settings-group-count { font-size: 11px; color: var(--text-muted); }
+.api-settings-group-all {
+  margin-left: auto;
+  background: transparent; border: none;
+  color: var(--text-muted); font-size: 11px; font-family: inherit;
+  cursor: pointer; padding: 2px 4px; border-radius: 4px;
+  transition: all 0.15s;
+}
+.api-settings-group-all:hover { background: var(--bg-hover); color: #fff; }
+
+.api-settings-list { display: flex; flex-direction: column; gap: 1px; }
+.api-settings-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 4px 6px; border-radius: 5px;
+  cursor: pointer; transition: background 0.12s;
+}
+.api-settings-item:hover { background: rgba(255, 255, 255, 0.04); }
+.api-settings-input {
+  position: absolute; width: 1px; height: 1px;
+  opacity: 0; pointer-events: none;
+}
+.api-settings-box {
+  display: flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; flex-shrink: 0;
+  background: rgb(28, 28, 32);
+  border: 1px solid var(--border-light); border-radius: 4px;
+  transition: all 0.15s;
+}
+.api-settings-box svg { opacity: 0; transition: opacity 0.12s; }
+.api-settings-item-on .api-settings-box {
+  background: #4B9B5C; border-color: #4B9B5C;
+}
+.api-settings-item-on .api-settings-box svg { opacity: 1; }
+.api-settings-label {
+  font-size: 12.5px; color: rgb(210, 210, 210);
+  font-family: 'SF Mono', 'Menlo', 'Consolas', monospace;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.api-settings-item-on .api-settings-label { color: #fff; }
 </style>
