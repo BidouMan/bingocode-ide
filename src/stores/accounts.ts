@@ -14,12 +14,17 @@ const ACTIVE_ACCOUNT_KEY = 'bingo-active-student-account'
 /** 一次性迁移标记：把旧的「默认一个都不选」空记录清掉，让默认账户显示全部 API */
 const DEFAULT_ALL_MIGRATED_KEY = 'bingo-default-account-all-apis-v1'
 
+/** 游戏模式 API 勾选记录的存储前缀 */
+export const GAME_API_SELECTION_PREFIX = 'bingo-help-selected-apis'
+/** 代码模式 Python API 勾选记录的存储前缀 */
+export const PYTHON_API_SELECTION_PREFIX = 'bingo-python-help-selected-apis'
+
 /** 旧版全局 API 勾选记录（升级后迁移到默认账户，只迁移一次） */
-export const LEGACY_API_SELECTION_KEY = 'bingo-help-selected-apis'
+export const LEGACY_API_SELECTION_KEY = GAME_API_SELECTION_PREFIX
 
 /** 每个账户独立的 API 勾选记录存储键 */
-export function apiSelectionStorageKey(accountId: string) {
-  return `bingo-help-selected-apis:${accountId}`
+export function apiSelectionStorageKey(accountId: string, prefix = GAME_API_SELECTION_PREFIX) {
+  return `${prefix}:${accountId}`
 }
 
 function createAccountId() {
@@ -80,7 +85,11 @@ function saveActiveId(id: string) {
 function migrateDefaultAccountSelection(defaultAccount: StudentAccount) {
   try {
     if (localStorage.getItem(DEFAULT_ALL_MIGRATED_KEY)) return
-    for (const key of [apiSelectionStorageKey(defaultAccount.id), LEGACY_API_SELECTION_KEY]) {
+    for (const key of [
+      apiSelectionStorageKey(defaultAccount.id, GAME_API_SELECTION_PREFIX),
+      apiSelectionStorageKey(defaultAccount.id, PYTHON_API_SELECTION_PREFIX),
+      LEGACY_API_SELECTION_KEY,
+    ]) {
       const raw = localStorage.getItem(key)
       if (raw === null) continue
       const arr = JSON.parse(raw)
@@ -148,7 +157,8 @@ export const useAccountsStore = defineStore('accounts', () => {
     accounts.value = next
     saveAccounts(accounts.value)
     try {
-      localStorage.removeItem(apiSelectionStorageKey(id))
+      localStorage.removeItem(apiSelectionStorageKey(id, GAME_API_SELECTION_PREFIX))
+      localStorage.removeItem(apiSelectionStorageKey(id, PYTHON_API_SELECTION_PREFIX))
     } catch {
       // 清理失败不影响移除账户
     }

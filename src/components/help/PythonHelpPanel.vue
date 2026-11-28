@@ -1,14 +1,28 @@
 <script setup lang="ts">
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, watch } from 'vue'
 import iconRightArrow from '../../assets/icons/right_arrow.svg'
 import iconDownArrow from '../../assets/icons/down_arrow.svg'
+import iconSettings from '../../assets/icons/icon--settings.svg'
+import CustomSelect from '../common/CustomSelect.vue'
+import ApiDisplaySettingsDialog from './ApiDisplaySettingsDialog.vue'
+import { useApiSelection } from '../../composables/useApiSelection'
+import { PYTHON_API_SELECTION_PREFIX } from '../../stores/accounts'
 
-defineProps<{ visible: boolean }>()
+const props = defineProps<{ visible: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 
 const expandedCards = ref<Record<string, boolean>>({})
 const activeCategory = ref(0)
 const searchQuery = ref('')
+const settingsVisible = ref(false)
+
+// 关闭帮助面板时一并关闭设置面板，避免遗留浮层
+watch(
+  () => props.visible,
+  v => {
+    if (!v) settingsVisible.value = false
+  }
+)
 
 function toggleCard(ci: number, fi: number) {
   const key = `${ci}-${fi}`
@@ -207,6 +221,35 @@ const categories: Category[] = [
   },
 ]
 
+// ─── API 显示设置：勾选后才显示；默认账户显示全部，其他账户默认不勾选 ───
+const {
+  accountsStore,
+  accountOptions,
+  selectedApis,
+  isSelected,
+  toggleApi,
+  toggleCategory,
+  hasSelection,
+  selectAllApis,
+  clearAllApis,
+} = useApiSelection(categories, PYTHON_API_SELECTION_PREFIX)
+
+// 搜索或勾选变化后卡片索引会变，先全部收起，避免展开到错误的卡片
+watch(searchQuery, () => {
+  expandedCards.value = {}
+})
+watch(selectedApis, () => {
+  expandedCards.value = {}
+})
+
+// 切换账户后回到第一个分类
+watch(
+  () => accountsStore.activeAccountId,
+  () => {
+    activeCategory.value = 0
+  }
+)
+
 function getBadgeColor(type?: string) {
   switch (type) {
     case 'keyword': return '#FFAB19'
@@ -229,19 +272,21 @@ function getBadgeLabel(type?: string) {
   }
 }
 
+// 只显示已勾选 + 匹配搜索的 API；整组没有内容时连分类一起隐藏
 const filteredCategories = computed(() => {
-  if (!searchQuery.value.trim()) return categories
-
-  const query = searchQuery.value.toLowerCase()
+  const query = searchQuery.value.trim().toLowerCase()
   return categories
     .map(cat => ({
       ...cat,
-      funcs: cat.funcs.filter(
-        f =>
+      funcs: cat.funcs.filter(f => {
+        if (!isSelected(cat.name, f.label)) return false
+        if (!query) return true
+        return (
           f.label.toLowerCase().includes(query) ||
           f.desc.toLowerCase().includes(query) ||
           f.code.toLowerCase().includes(query)
-      ),
+        )
+      }),
     }))
     .filter(cat => cat.funcs.length > 0)
 })
@@ -258,11 +303,25 @@ const filteredCategories = computed(() => {
               <img src="../../assets/icons/help.svg" class="help-header-icon" />
               <span class="help-title">Python 语法参考</span>
             </div>
-            <button class="help-close-btn" @click="emit('close')">
-              <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-                <path d="M1 1L13 13M13 1L1 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-              </svg>
-            </button>
+            <div class="help-header-actions">
+              <!-- 切换学生账户：每个账户显示自己勾选的 API -->
+              <CustomSelect
+                class="help-account-select"
+                :model-value="accountsStore.activeAccountId"
+                :options="accountOptions"
+                title="切换学生账户"
+                @update:model-value="accountsStore.setActiveAccount"
+              />
+              <!-- API 显示设置：勾选要显示的 API -->
+              <button class="help-close-btn" title="API 显示设置" @click="settingsVisible = true">
+                <img :src="iconSettings" class="help-settings-icon" width="16" height="16" />
+              </button>
+              <button class="help-close-btn" title="关闭" @click="emit('close')">
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                  <path d="M1 1L13 13M13 1L1 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                </svg>
+              </button>
+            </div>
           </div>
 
           <!-- 搜索框 -->
@@ -343,8 +402,15 @@ const filteredCategories = computed(() => {
                 </div>
               </div>
 
+              <!-- 还没有勾选任何 API -->
+              <div v-if="!hasSelection" class="help-empty">
+                <img :src="iconSettings" class="help-empty-icon" width="32" height="32" />
+                <span class="help-empty-title">还没有选择任何 API</span>
+                <span class="help-empty-tip">点击右上角的设置按钮，勾选你学过的 API 后就会显示在这里。</span>
+                <button class="help-empty-btn" @click="settingsVisible = true">去选择 API</button>
+              </div>
               <!-- 无搜索结果 -->
-              <div v-if="filteredCategories.length === 0" class="help-empty">
+              <div v-else-if="filteredCategories.length === 0" class="help-empty">
                 <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="1.5">
                   <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
                 </svg>
@@ -356,6 +422,18 @@ const filteredCategories = computed(() => {
       </div>
     </Transition>
   </Teleport>
+
+  <!-- API 显示设置：独立面板 -->
+  <ApiDisplaySettingsDialog
+    :visible="visible && settingsVisible"
+    :categories="categories"
+    :selected-apis="selectedApis"
+    @close="settingsVisible = false"
+    @toggle-api="toggleApi"
+    @toggle-category="toggleCategory"
+    @select-all="selectAllApis"
+    @clear-all="clearAllApis"
+  />
 </template>
 
 <style scoped>
@@ -399,6 +477,10 @@ const filteredCategories = computed(() => {
   color: var(--text-secondary); cursor: pointer; transition: all 0.15s;
 }
 .help-close-btn:hover {   background: var(--bg-hover); color: white; }
+.help-header-actions { display: flex; align-items: center; gap: 4px; }
+.help-account-select { width: 90px; flex-shrink: 0; }
+.help-settings-icon { display: block; opacity: 0.65; transition: opacity 0.15s; }
+.help-close-btn:hover .help-settings-icon { opacity: 1; }
 
 /* ── 搜索框 ── */
 .help-search {
@@ -551,5 +633,16 @@ const filteredCategories = computed(() => {
   align-items: center; justify-content: center;
   gap: 12px; padding: 60px 20px;
   color: var(--text-muted); font-size: 13px;
+  text-align: center;
 }
+.help-empty-icon { opacity: 0.5; }
+.help-empty-title { font-size: 14px; font-weight: 600; color: rgb(200, 200, 200); }
+.help-empty-tip { font-size: 12.5px; line-height: 1.7; max-width: 240px; }
+.help-empty-btn {
+  margin-top: 4px; padding: 6px 16px;
+  background: #4B9B5C; border: none; border-radius: 6px;
+  color: #fff; font-size: 13px; font-family: inherit;
+  cursor: pointer; transition: background 0.15s;
+}
+.help-empty-btn:hover { background: #5bc772; }
 </style>
