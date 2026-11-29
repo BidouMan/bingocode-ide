@@ -407,15 +407,17 @@ async function initMonaco() {
   editorDomNode.addEventListener('paste', blockClipboard)
   editorDomNode.addEventListener('drop', blockClipboard)
 
-  // IME 输入时固定 textarea 宽度，防止拼音输入导致布局抖动。
-  // 宽度必须足够大：系统输入法靠 textarea 内部文本的插入点定位候选框，
-  // 宽度太窄会把内部文本裁掉，候选框退回到行首而不是跟在光标后面。
+  // IME 相关样式：只做两件事，不锁宽度。
+  // 1) 宽度必须交给 Monaco 自己算：系统输入法靠 textarea 的插入点定位候选框，
+  //    强行锁死宽度会让候选框偏离光标（压成 1px 会退回行首）；锁成超大值又会把编辑器横向撑开、
+  //    触发浏览器滚动，导致整行代码向左移出可视区。
+  // 2) 组合输入期间 Monaco 会开启换行，文本一换行高度就会跳变，这里强制单行防止抖动。
   if (!document.getElementById('ime-stable-style')) {
     const style = document.createElement('style')
     style.id = 'ime-stable-style'
     style.textContent = `
       .monaco-editor textarea.inputarea {
-        width: 10000px !important;
+        white-space: pre !important;
         overflow: hidden !important;
         opacity: 0 !important;
       }
