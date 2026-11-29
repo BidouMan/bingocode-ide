@@ -40,6 +40,9 @@ const {
   freehandBegin: bitmapFreehandBegin,
   freehandContinue: bitmapFreehandContinue,
   freehandEnd: bitmapFreehandEnd,
+  selectBegin: bitmapSelectBegin,
+  selectContinue: bitmapSelectContinue,
+  selectEnd: bitmapSelectEnd,
 } = useBitmapCanvas(bitmapCanvas, { smartSnap: paintSnapInfo })
 
 // 矢量绘制引擎（paper 场景图/对象操作/多帧 JSON 快照），坐标与位图同源（clientToArtboard）
@@ -320,6 +323,13 @@ let outsideStroke: {
   started: boolean
 } | null = null
 
+/**
+ * 选框工具在画板外起框（位图/矢量通用）：画板外的 pointerdown 落不到绘制画布上，
+ * 在此接管并立即开框（起点可为画板外坐标）：位图收口时由引擎与画板求交集，
+ * 矢量同款行为——画板外照样显示选框，松手按真实矩形圈选。
+ */
+let outsideSelect: { pointerId: number } | null = null
+
 function isFreehandTool() {
   return store.activeTool === 'brush' || store.activeTool === 'eraser'
 }
@@ -346,13 +356,27 @@ function freehandEndAt() {
 function onStagePointerDown(e: PointerEvent) {
   onStagePointerDownForPick(e)
   if (store.eyedropperActive) return
-  if (e.button !== 0 || !isFreehandTool()) return
+  if (e.button !== 0) return
   if (store.cropMode || store.textEdit) return
   const el = e.target as Element | null
   // 画板内（canvas 铺满画板）、两块绘制画布、舞台浮动工具条上的按下不归这里管
   if (!el || typeof el.closest !== 'function') return
   if (el === vectorCanvas.value || el === bitmapCanvas.value) return
   if (el.closest('.artboard') || el.closest('.view-float-bar')) return
+
+  // 选框工具：支持从画板外拉框（位图 = 收口与画板求交集；矢量 = 同样能拉框预览）
+  if (store.activeTool === 'select') {
+    const sp = clientToArtboard(e.clientX, e.clientY)
+    if (!sp) return
+    outsideSelect = { pointerId: e.pointerId }
+    if (store.mode === 'vector') vectorEngine.outsideMarqueeBegin(sp, e.shiftKey)
+    else bitmapSelectBegin(sp)
+    stageRef.value?.setPointerCapture(e.pointerId)
+    e.preventDefault()
+    return
+  }
+
+  if (!isFreehandTool()) return
   const p = clientToArtboard(e.clientX, e.clientY)
   if (!p) return
   outsideStroke = { pointerId: e.pointerId, start: p, started: false }
@@ -367,6 +391,23 @@ function onStagePointerMoveDraw(e: PointerEvent) {
     const el = e.target as Element | null
     const overUi = !!(el && typeof el.closest === 'function' && el.closest('.view-float-bar'))
     store.cursorPos = overUi ? null : clientToArtboard(e.clientX, e.clientY)
+  }
+  // 选框工具画板外起框：持续转发（坐标允许越界，收口由引擎按真实矩形圈选）
+  if (outsideSelect && e.pointerId === outsideSelect.pointerId) {
+    const sp = clientToArtboard(e.clientX, e.clientY)
+    if (sp) {
+      if (store.mode === 'vector') vectorEngine.outsideMarqueeContinue(sp)
+      else bitmapSelectContinue(sp, e.shiftKey)
+      if (e.buttons !== 1) {
+        // 左键已松开（pointerup 意外丢失）：就地收口
+        outsideSelect = null
+        if (store.mode === 'vector') vectorEngine.outsideMarqueeEnd()
+        else bitmapSelectEnd(sp)
+        const stage = stageRef.value
+        if (stage?.hasPointerCapture(e.pointerId)) stage.releasePointerCapture(e.pointerId)
+      }
+    }
+    return
   }
   if (!outsideStroke || e.pointerId !== outsideStroke.pointerId) return
   if (e.buttons !== 1) {
@@ -390,6 +431,19 @@ function onStagePointerMoveDraw(e: PointerEvent) {
 }
 
 function onStagePointerUpDraw(e: PointerEvent) {
+  // 选框工具画板外起框收口
+  if (outsideSelect && e.pointerId === outsideSelect.pointerId) {
+    outsideSelect = null
+    const sp = clientToArtboard(e.clientX, e.clientY)
+    if (sp) {
+      if (store.mode === 'vector') vectorEngine.outsideMarqueeEnd()
+      else bitmapSelectEnd(sp)
+    }
+    const stage = stageRef.value
+    if (stage?.hasPointerCapture(e.pointerId)) stage.releasePointerCapture(e.pointerId)
+    store.cursorPos = sp && isInsideArtboard(sp) ? sp : null
+    return
+  }
   if (!outsideStroke || e.pointerId !== outsideStroke.pointerId) return
   const s = outsideStroke
   outsideStroke = null

@@ -3352,6 +3352,20 @@ export function usePaperScope(
     }
   }
 
+  /**
+   * 选择工具「画板外起框」：stage 灰色区域的 pointerdown 落不到被 clip 的画布上，
+   * 由 PaintArtboard 转发到这里——画板外没有内容可命中/变换框手柄，直接进入纯拉框状态。
+   * 坐标允许为负/越界，选框预览照常显示，收口由 endSelect 按真实矩形圈选。
+   */
+  function beginOutsideMarquee(p: { x: number; y: number }, shift: boolean) {
+    if (!scope) return
+    if (!shift) clearSelection()
+    selOp = 'marquee'
+    marqueeAnchor = p
+    store.selection = { x: p.x, y: p.y, w: 0, h: 0 }
+    store.floatActive = false // 蚂蚁线 div 走 selection 渲染
+  }
+
   /** 选中内容的包围盒（画布像素坐标；位图代理不参与，避免撑满整帧） */
   function selectionBounds(): paper.Rectangle | null {
     let box: paper.Rectangle | null = null
@@ -3574,8 +3588,13 @@ export function usePaperScope(
         const rectPath = new scope.Path.Rectangle({ rectangle: rect, insert: false })
         const layer = activeLayer()
         if (layer) {
-          // 框选只圈矢量对象：位图代理是整帧，纳入会让每次框选都撑满全画板
           const hits = layer.children.filter((c) => c !== bitmapRaster && itemHitsRect(c, rect, rectPath))
+          // 位图代理是整帧 image（bounds 撑满画板），按相交纳入会让每次框选都带上它；
+          // 只有选框完整包住图像实际内容时才算选中整张图像（否则矢量模式下图像只能点选、无法框选）
+          if (bitmapRaster && bitmapRaster.visible) {
+            const cb = bitmapContentBounds()
+            if (cb && rect.contains(cb)) hits.push(bitmapRaster)
+          }
           setSelection(hits)
         }
       }
@@ -4223,6 +4242,14 @@ export function usePaperScope(
     freehandEnd: () => {
       if (store.activeTool === 'brush') endBrush()
       else if (store.activeTool === 'eraser') finishErase()
+    },
+    /** 选择工具：画板外框选（起手 / 续拉 / 收口，供 PaintArtboard 舞台层转发） */
+    outsideMarqueeBegin: beginOutsideMarquee,
+    outsideMarqueeContinue: (p: { x: number; y: number }) => {
+      if (selOp === 'marquee') continueSelect(p, false)
+    },
+    outsideMarqueeEnd: () => {
+      if (selOp === 'marquee') endSelect()
     },
     /** 塑形：选中锚点曲线化（顶栏「曲线」按钮） */
     curveSelectedPoints,

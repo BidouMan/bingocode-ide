@@ -1025,6 +1025,36 @@ export function useBitmapCanvas(
     return { x, y, w, h }
   }
 
+  /** 两点 → 归一化整数矩形（不夹取画板，允许负值/越界）：仅用于框选拖动预览，
+   *  让画板外的选框也能显示出来；最终选区由 endSelectionOp 与画板求交集 */
+  function normRectRaw(ax: number, ay: number, bx: number, by: number) {
+    const x = Math.floor(Math.min(ax, bx))
+    const y = Math.floor(Math.min(ay, by))
+    return {
+      x,
+      y,
+      w: Math.ceil(Math.max(ax, bx)) - x,
+      h: Math.ceil(Math.max(ay, by)) - y,
+    }
+  }
+
+  /** 选区矩形内是否存在非透明像素（框到空白区域时不创建空选区） */
+  function regionHasContent(r: { x: number; y: number; w: number; h: number }): boolean {
+    const c = ctx2d()
+    if (!c) return false
+    const { sx, sy } = pixelScale()
+    const { data } = c.getImageData(
+      Math.floor(r.x * sx),
+      Math.floor(r.y * sy),
+      Math.max(1, Math.ceil(r.w * sx)),
+      Math.max(1, Math.ceil(r.h * sy))
+    )
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] > 0) return true
+    }
+    return false
+  }
+
   /** 浮动选区四个世界角点（局部 ±半尺寸 经 旋转+平移）：TL TR BR BL */
   function floatCorners(): { x: number; y: number }[] {
     if (!floatCanvas) return []
@@ -1304,7 +1334,8 @@ export function useBitmapCanvas(
 
   function continueSelectionOp(point: { x: number; y: number }, shift: boolean) {
     if (selOp === 'create') {
-      setSelection(normRect(selAnchor.x, selAnchor.y, point.x, point.y))
+      // 拖动预览用未夹取的原始矩形：画板外的选框也能看到；收口时再与画板求交集
+      setSelection(normRectRaw(selAnchor.x, selAnchor.y, point.x, point.y))
       return
     }
     if (!floatCanvas || !opStartXf) return
@@ -1404,9 +1435,18 @@ export function useBitmapCanvas(
 
   function endSelectionOp(point: { x: number; y: number }) {
     if (selOp === 'create') {
-      const r = normRect(selAnchor.x, selAnchor.y, point.x, point.y)
+      // 框选收口：与画板求交集，支持从画板外起框（完全在画板外 = 什么都没选中）
+      const raw = normRect(selAnchor.x, selAnchor.y, point.x, point.y)
+      const x0 = Math.max(0, raw.x)
+      const y0 = Math.max(0, raw.y)
+      const x1 = Math.min(store.artboardWidth, raw.x + raw.w)
+      const y1 = Math.min(store.artboardHeight, raw.y + raw.h)
+      const r = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
       if (r.w < 2 || r.h < 2) {
-        // 点击空白：取消选区
+        // 点击空白 / 完全在画板外：取消选区
+        setSelection(null)
+      } else if (!regionHasContent(r)) {
+        // 框选范围内没有任何图像内容：不创建空选区（空浮动图只会带来无意义的变换框）
         setSelection(null)
       } else {
         // 框选完成 → 立即切成浮动选区并进入变换框状态（对齐 Scratch：建选即可动/转/缩）
@@ -1898,6 +1938,20 @@ export function useBitmapCanvas(
     },
     freehandEnd: () => {
       if (activeOp === 'free') endFreeStroke()
+    },
+    /**
+     * 选框工具在画板外起框（PaintArtboard 舞台层转发）：
+     * 起点允许为负/越界，拖动预览照常显示，收口时与画板求交集
+     */
+    selectBegin: (point: { x: number; y: number }) => {
+      if (store.activeTool !== 'select') return
+      startSelectionOp(point)
+    },
+    selectContinue: (point: { x: number; y: number }, shift: boolean) => {
+      if (selOp !== 'none') continueSelectionOp(point, shift)
+    },
+    selectEnd: (point: { x: number; y: number }) => {
+      if (selOp !== 'none') endSelectionOp(point)
     },
     /** 位图钢笔：Enter 闭合 / Esc 丢弃（PaintArtboard 键盘转发） */
     penFinish: () => bitmapPen.finish(),
