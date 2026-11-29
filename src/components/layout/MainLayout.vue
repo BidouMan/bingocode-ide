@@ -199,6 +199,8 @@ watch(() => editorStore.isGameMode, () => {
  * 运行中的程序会在 isGameMode 变化时自动停止。
  */
 function onToggleGameMode() {
+  closeFileMenu()
+  closeIdeProjectMenu()
   editorStore.toggleGameMode()
 }
 const canvasOffsetX = ref(0)
@@ -221,6 +223,11 @@ const fullscreenLoadingStyle = computed(() => {
 })
 const consoleExpanded = ref(true)
 const fileMenuVisible = ref(false)
+/** 游戏模式「打开最近项目」二级菜单 */
+const fileRecentSubmenuVisible = ref(false)
+/** 代码模式的「项目」下拉面板（与游戏模式的项目菜单结构对齐） */
+const ideProjectMenuVisible = ref(false)
+const ideRecentSubmenuVisible = ref(false)
 const settingsMenuVisible = ref(false)
 const settingsSubmenu = ref<string | null>(null)
 /** 引擎设置内的二级菜单（默认图块尺寸） */
@@ -641,10 +648,12 @@ onMounted(autoSelectFirst)
 
 function toggleFileMenu() {
   fileMenuVisible.value = !fileMenuVisible.value
+  if (!fileMenuVisible.value) fileRecentSubmenuVisible.value = false
 }
 
 function closeFileMenu() {
   fileMenuVisible.value = false
+  fileRecentSubmenuVisible.value = false
 }
 
 function toggleSettingsMenu() {
@@ -830,8 +839,20 @@ function openSettingsSubmenu(name: string) {
 // ====== 引擎设置：新建地图的默认图块尺寸 ======
 const defaultTileSizeChoices = [16, 32, 64]
 
-async function fileMenuAction(action: string) {
+async function fileMenuAction(action: string, payload?: { path?: string }) {
   closeFileMenu()
+
+  // 打开最近项目：路径可能已失效，先检查；失效就清理记录，不打断当前项目
+  if (action === 'openRecent') {
+    const target = payload?.path
+    if (!target) return
+    const exists = await invoke<boolean>('path_exists', { path: target })
+    if (!exists) {
+      projectStore.removeRecentProject(target)
+      await message('项目文件已不存在，已从「打开最近项目」中移除。', { title: '打开最近项目' })
+      return
+    }
+  }
 
   // 新建窗口只是再开一个独立窗口，不碰当前项目，绝不能停止当前正在运行的游戏
   if (action === 'newWindow') {
@@ -845,7 +866,7 @@ async function fileMenuAction(action: string) {
 
   // 任何项目操作都先停止运行
   if (editorStore.isRunning) {
-    if (action === 'new' || action === 'open') {
+    if (action === 'new' || action === 'open' || action === 'openRecent') {
       // 新建/打开项目会清空并重写工作目录：先等停止请求真正发到后端，
       // Windows 上文件被运行中的 Python 占用时会删除失败，导致旧项目文件残留
       await engine.stop()
@@ -861,7 +882,7 @@ async function fileMenuAction(action: string) {
   // 因此不能“先保存到项目目录再清空”——那样保存的代码马上就会被删掉。
   // 已经保存过 .bc 的项目（bingoPath 有值）先写回该文件再继续，避免丢失；
   // 从未保存过的项目无法自动保存，明确提示后由用户决定是否继续。
-  if ((action === 'new' || action === 'open') && editorStore.hasUnsavedTabs) {
+  if ((action === 'new' || action === 'open' || action === 'openRecent') && editorStore.hasUnsavedTabs) {
     if (projectStore.bingoPath) {
       await projectStore.saveProject()
       // 代码模式的未保存文件不属于项目包，也各自存回自己的路径，避免切换项目时丢掉
@@ -901,11 +922,15 @@ async function fileMenuAction(action: string) {
       break
     }
 
-    case 'open': {
-      const path = await open({
-        title: '打开项目',
-        filters: [{ name: 'BingoCode 项目', extensions: ['bc'] }],
-      })
+    case 'open':
+    case 'openRecent': {
+      let path: string | null = payload?.path ?? null
+      if (!path) {
+        path = await open({
+          title: '打开项目',
+          filters: [{ name: 'BingoCode 项目', extensions: ['bc'] }],
+        })
+      }
       if (!path) break
       const openOk = await projectStore.openProject(path)
       // 打开失败时中止，避免误清空当前工作区
@@ -2254,9 +2279,40 @@ function cancelCodeRename() {
 
 // ═══ IDE 模式文件操作 ═══
 
-// 打开文件夹（IDE 模式）
-async function ideOpenFolder() {
-  // 切换前：代码模式有未保存代码时提示保存（只看代码模式自己的标签）
+function toggleIdeProjectMenu() {
+  ideProjectMenuVisible.value = !ideProjectMenuVisible.value
+  if (!ideProjectMenuVisible.value) ideRecentSubmenuVisible.value = false
+}
+
+function closeIdeProjectMenu() {
+  ideProjectMenuVisible.value = false
+  ideRecentSubmenuVisible.value = false
+}
+
+/** 最近打开列表里的文件夹名 / 上级路径（Windows 反斜杠统一处理） */
+function ideFolderName(path: string) {
+  return path.replace(/\\/g, '/').split('/').filter(Boolean).pop() || path
+}
+function ideFolderParent(path: string) {
+  const parts = path.replace(/\\/g, '/').split('/').filter(Boolean)
+  parts.pop()
+  return parts.join('/')
+}
+
+/** 最近项目显示名：去掉 .bc 后缀 */
+function projectFileName(path: string) {
+  return ideFolderName(path).replace(/\.bc$/i, '')
+}
+
+/** 切换到指定文件夹工作区：先处理代码模式的未保存代码，再清空旧标签载入新工作区 */
+async function ideSwitchToFolder(path: string) {
+  closeIdeProjectMenu()
+  const exists = await invoke<boolean>('path_exists', { path })
+  if (!exists) {
+    fileExplorerStore.removeRecentFolder(path)
+    await message('文件夹已不存在，已从「最近打开」中移除。', { title: '打开文件夹' })
+    return
+  }
   if (editorStore.hasUnsavedCodeTabs) {
     const shouldSave = await ask('有未保存的代码，是否保存？', { title: '未保存的代码', kind: 'warning' })
     if (shouldSave) {
@@ -2266,13 +2322,54 @@ async function ideOpenFolder() {
   // 清空代码模式的旧标签页（严格隔离：不影响游戏模式的项目代码标签）
   editorStore.codeTabs.splice(0, editorStore.codeTabs.length)
   editorStore.codeActiveTabIndex = 0
+  await fileExplorerStore.openFolder(path)
+}
+
+// 打开文件夹（IDE 模式）
+async function ideOpenFolder() {
   const path = await open({
     title: '打开文件夹',
     directory: true,
   })
   if (path && typeof path === 'string') {
-    await fileExplorerStore.openFolder(path)
+    await ideSwitchToFolder(path)
   }
+}
+
+/** 从「项目」菜单的最近打开项切换文件夹 */
+async function ideOpenRecentFolder(path: string) {
+  await ideSwitchToFolder(path)
+}
+
+/** 关闭文件夹：提示保存后清空工作区与代码标签，回到未打开状态 */
+async function ideCloseFolder() {
+  closeIdeProjectMenu()
+  if (!fileExplorerStore.workspaceFolder) return
+  if (editorStore.hasUnsavedCodeTabs) {
+    const shouldSave = await ask('有未保存的代码，是否保存？', { title: '未保存的代码', kind: 'warning' })
+    if (shouldSave) {
+      await editorStore.saveCurrentModeModifiedTabs()
+    }
+  }
+  editorStore.codeTabs.splice(0, editorStore.codeTabs.length)
+  editorStore.codeActiveTabIndex = 0
+  fileExplorerStore.closeFolder()
+}
+
+/** 代码模式的项目菜单：新建窗口（不碰当前工作区） */
+async function ideNewWindow() {
+  closeIdeProjectMenu()
+  try {
+    await invoke('create_window')
+  } catch (e) {
+    console.error('[MainLayout] 新建窗口失败:', e)
+  }
+}
+
+/** 代码模式的项目菜单：退出应用 */
+function ideExit() {
+  closeIdeProjectMenu()
+  window.close()
 }
 
 // 在文件树中新建文件（IDE 标签栏 + 按钮调用）
@@ -2479,8 +2576,31 @@ function spriteDisplayName(name: string) {
           </button>
           <div v-show="fileMenuVisible" class="file-menu-dropdown">
             <button class="file-menu-item" @click="fileMenuAction('new')">新建项目</button>
-            <button class="file-menu-item" @click="fileMenuAction('newWindow')">新建窗口</button>
             <button class="file-menu-item" @click="fileMenuAction('open')">打开项目</button>
+            <div
+              class="settings-item-group"
+              @mouseenter="fileRecentSubmenuVisible = projectStore.recentProjects.length > 0"
+              @mouseleave="fileRecentSubmenuVisible = false"
+            >
+              <div class="file-menu-item settings-menu-item" :class="{ 'settings-item-disabled': !projectStore.recentProjects.length }">
+                <span>打开最近项目</span>
+                <span class="settings-arrow">›</span>
+              </div>
+              <div v-show="fileRecentSubmenuVisible" class="settings-submenu ide-recent-submenu">
+                <button
+                  v-for="p in projectStore.recentProjects"
+                  :key="p"
+                  class="file-menu-item ide-recent-item"
+                  :title="p"
+                  @click="fileMenuAction('openRecent', { path: p })"
+                >
+                  <span class="ide-recent-name">{{ projectFileName(p) }}</span>
+                  <span class="ide-recent-path">{{ ideFolderParent(p) }}</span>
+                </button>
+              </div>
+            </div>
+            <button class="file-menu-item" @click="fileMenuAction('newWindow')">新建窗口</button>
+            <div class="file-menu-divider"></div>
             <button class="file-menu-item" @click="fileMenuAction('save')">保存项目</button>
             <button class="file-menu-item" @click="fileMenuAction('saveAs')">另存为...</button>
             <div class="file-menu-divider"></div>
@@ -2509,11 +2629,49 @@ function spriteDisplayName(name: string) {
 
       <!-- ═══ 代码模式菜单 ═══ -->
       <template v-else>
-        <!-- 打开文件夹 (最左边) -->
-        <button class="menu-btn" @click="ideOpenFolder" v-tooltip="'打开文件夹'">
-          <img :src="iconCodeOpen" class="menu-icon" />
-          <span>项目</span>
-        </button>
+        <!-- 项目（最左边）：下拉面板，与游戏模式的项目菜单结构对齐 -->
+        <div class="menu-file-wrapper" @mouseleave="closeIdeProjectMenu">
+          <button class="menu-btn menu-btn-file" @click="toggleIdeProjectMenu">
+            <img :src="iconCodeOpen" class="menu-icon" />
+            <span>项目</span>
+          </button>
+          <div v-show="ideProjectMenuVisible" class="file-menu-dropdown ide-project-menu">
+            <button class="file-menu-item" @click="ideOpenFolder">打开文件夹...</button>
+            <div
+              class="settings-item-group"
+              @mouseenter="ideRecentSubmenuVisible = fileExplorerStore.recentFolders.length > 0"
+              @mouseleave="ideRecentSubmenuVisible = false"
+            >
+              <div class="file-menu-item settings-menu-item" :class="{ 'settings-item-disabled': !fileExplorerStore.recentFolders.length }">
+                <span>最近打开</span>
+                <span class="settings-arrow">›</span>
+              </div>
+              <div v-show="ideRecentSubmenuVisible" class="settings-submenu ide-recent-submenu">
+                <button
+                  v-for="folder in fileExplorerStore.recentFolders"
+                  :key="folder"
+                  class="file-menu-item ide-recent-item"
+                  :title="folder"
+                  @click="ideOpenRecentFolder(folder)"
+                >
+                  <span class="ide-recent-name">{{ ideFolderName(folder) }}</span>
+                  <span class="ide-recent-path">{{ ideFolderParent(folder) }}</span>
+                </button>
+              </div>
+            </div>
+            <button class="file-menu-item" @click="ideNewWindow">新建窗口</button>
+            <div class="file-menu-divider"></div>
+            <button
+              class="file-menu-item"
+              :class="{ 'settings-item-disabled': !fileExplorerStore.workspaceFolder }"
+              @click="ideCloseFolder"
+            >
+              关闭文件夹
+            </button>
+            <div class="file-menu-divider"></div>
+            <button class="file-menu-item" @click="ideExit">退出</button>
+          </div>
+        </div>
 
         <!-- 保存 -->
         <button class="menu-btn" @click="ideSaveFile" v-tooltip="'保存'">

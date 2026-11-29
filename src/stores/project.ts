@@ -20,6 +20,43 @@ export const useProjectStore = defineStore('project', () => {
   const codeDirty = ref(false)
   const resourceDirty = ref(false)
   const initialized = ref(false)
+
+  // 「打开最近项目」记录：只记保存过 .bc 的项目路径（默认临时项目没有可重开的路径）
+  const RECENT_PROJECTS_KEY = 'bingo-ide-recent-projects'
+  const MAX_RECENT_PROJECTS = 10
+  function loadRecentProjects(): string[] {
+    try {
+      const raw = localStorage.getItem(RECENT_PROJECTS_KEY)
+      if (!raw) return []
+      const arr = JSON.parse(raw)
+      return Array.isArray(arr) ? arr.filter((p): p is string => typeof p === 'string') : []
+    } catch {
+      return []
+    }
+  }
+  function persistRecentProjects(list: string[]) {
+    try { localStorage.setItem(RECENT_PROJECTS_KEY, JSON.stringify(list)) } catch {}
+  }
+  const recentProjects = ref<string[]>(loadRecentProjects())
+
+  function addRecentProject(path: string) {
+    if (!path) return
+    const idx = recentProjects.value.indexOf(path)
+    if (idx >= 0) recentProjects.value.splice(idx, 1)
+    recentProjects.value.unshift(path)
+    if (recentProjects.value.length > MAX_RECENT_PROJECTS) {
+      recentProjects.value.length = MAX_RECENT_PROJECTS
+    }
+    persistRecentProjects(recentProjects.value)
+  }
+
+  function removeRecentProject(path: string) {
+    const idx = recentProjects.value.indexOf(path)
+    if (idx >= 0) {
+      recentProjects.value.splice(idx, 1)
+      persistRecentProjects(recentProjects.value)
+    }
+  }
   /**
    * 工作区版本号：新建 / 打开项目时递增。
    * 各编辑器按「项目内相对路径 / 素材 id」缓存的图片、纹理必须监听它并整体丢弃：
@@ -144,6 +181,7 @@ export const useProjectStore = defineStore('project', () => {
       // Windows 路径是反斜杠，不能 split('/') 取文件名
       const fileName = baseName(outputPath).replace(/\.bc$/, '') || '未命名项目'
       name.value = fileName
+      addRecentProject(outputPath)
       codeDirty.value = false
       resourceDirty.value = false
       const { useEditorStore } = await import('../stores/editor')
@@ -168,6 +206,7 @@ export const useProjectStore = defineStore('project', () => {
       // Windows 路径是反斜杠，不能 split('/') 取文件名
       const fileName = baseName(bingoFilePath).replace(/\.bc$/, '') || '未命名项目'
       name.value = fileName
+      addRecentProject(bingoFilePath)
       codeDirty.value = false
       resourceDirty.value = false
       bumpWorkspaceEpoch()
@@ -204,6 +243,8 @@ export const useProjectStore = defineStore('project', () => {
     resourceDirty,
     initialized,
     workspaceEpoch,
+    recentProjects,
+    removeRecentProject,
     bumpWorkspaceEpoch,
     projectName,
     isDirty,

@@ -143,6 +143,39 @@
 .settings-item-active {
   color: var(--accent);
 }
+/* 代码模式「项目」下拉：结构与游戏模式对齐，子菜单展示最近打开 */
+.ide-project-menu {
+  width: 176px;
+}
+.ide-recent-submenu {
+  width: 240px;
+}
+.ide-recent-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  height: auto;
+  min-height: 34px;
+  padding: 5px 12px;
+  gap: 1px;
+}
+.ide-recent-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: white;
+}
+.ide-recent-path {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: rgb(130, 130, 130);
+}
 /* 引擎设置内的小号 toggle 开关（子菜单仅 128px 宽） */
 .settings-toggle {
   position: relative;

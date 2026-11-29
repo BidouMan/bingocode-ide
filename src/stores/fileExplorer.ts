@@ -97,6 +97,13 @@ export const useFileExplorerStore = defineStore('fileExplorer', () => {
     }
   }
 
+  /** 关闭当前工作区：保留最近打开记录，但下次启动不再自动恢复 */
+  function closeFolder() {
+    workspaceFolder.value = ''
+    tree.value = []
+    try { localStorage.removeItem(LAST_FOLDER_KEY) } catch {}
+  }
+
   async function refresh() {
     if (!workspaceFolder.value) return
     tree.value = await listDirectory(workspaceFolder.value)
@@ -305,6 +312,7 @@ export const useFileExplorerStore = defineStore('fileExplorer', () => {
     recentFolders,
     loading,
     openFolder,
+    closeFolder,
     refresh,
     toggleNode,
     findNodeByPath,
