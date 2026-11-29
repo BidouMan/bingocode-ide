@@ -407,15 +407,15 @@ async function initMonaco() {
   editorDomNode.addEventListener('paste', blockClipboard)
   editorDomNode.addEventListener('drop', blockClipboard)
 
-  // IME 输入时固定 textarea 宽度，防止拼音输入导致布局抖动
+  // IME 输入时固定 textarea 宽度，防止拼音输入导致布局抖动。
+  // 宽度必须足够大：系统输入法靠 textarea 内部文本的插入点定位候选框，
+  // 宽度太窄会把内部文本裁掉，候选框退回到行首而不是跟在光标后面。
   if (!document.getElementById('ime-stable-style')) {
     const style = document.createElement('style')
     style.id = 'ime-stable-style'
     style.textContent = `
       .monaco-editor textarea.inputarea {
-        width: 1px !important;
-        min-width: 1px !important;
-        max-width: 1px !important;
+        width: 10000px !important;
         overflow: hidden !important;
         opacity: 0 !important;
       }
