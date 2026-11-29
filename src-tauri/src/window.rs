@@ -37,10 +37,14 @@ pub fn create_window(app: AppHandle) -> Result<String, String> {
         .inner_size(width, height)
         .min_inner_size(960.0, 600.0)
         .decorations(true)
-        .title_bar_style(tauri::TitleBarStyle::Transparent)
-        .hidden_title(true)
         .center()
         .visible(true);
+
+    // 透明标题栏只有 macOS 支持，Windows 走原生标题栏
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Transparent)
+        .hidden_title(true);
 
     // Windows/Linux 保留深色启动底避免白闪；macOS 沿用系统原生窗口背景，
     // 让透明标题栏保持原来的浅色，而不是透出深色窗口底。
