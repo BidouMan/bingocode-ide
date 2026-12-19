@@ -117,11 +117,37 @@ pub(crate) fn path_exists_impl(p: &std::path::Path) -> bool {
     }
 }
 
-/// 尽力删除文件/目录（不存在也算成功）。
-/// Windows 上刚结束的 Python 进程或杀毒软件可能短暂占用项目文件，
-/// 一次删除可能失败；重试几次再放弃，避免新建/打开项目时残留旧文件。
+/// 带较长重试的删除：项目换目录后清理旧工作区备份时使用，
+/// Windows 上刚退出的进程 / 杀毒扫描可能还占着里面的文件，值得多等一会儿。
+pub(crate) fn remove_path_retry_result(path: &std::path::Path) -> std::io::Result<()> {
+    let attempts = if cfg!(windows) { 8 } else { 2 };
+    let mut last_err: Option<std::io::Error> = None;
+    for attempt in 0..attempts {
+        let result = if path.is_dir() {
+            std::fs::remove_dir_all(path)
+        } else {
+            std::fs::remove_file(path)
+        };
+        match result {
+            Ok(_) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                if attempt + 1 < attempts {
+                    std::thread::sleep(std::time::Duration::from_millis(80 * (attempt as u64 + 1)));
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::Other, "删除失败")
+    }))
+}
+
+/// 尽力删除文件/目录（不存在也算成功）：启动清理等场景不因单个文件被占用而失败。
+/// 清理可能涉及大量文件，这里只做很短的退避，避免启动被卡住。
 pub(crate) fn remove_path_retry(path: &std::path::Path) {
-    let attempts = if cfg!(windows) { 5 } else { 1 };
+    let attempts = if cfg!(windows) { 3 } else { 1 };
     for attempt in 0..attempts {
         let result = if path.is_dir() {
             std::fs::remove_dir_all(path)
@@ -138,6 +164,25 @@ pub(crate) fn remove_path_retry(path: &std::path::Path) {
             }
         }
     }
+}
+
+/// 带重试的移动/重命名：项目目录整体替换时，Windows 上进程退出、杀毒扫描
+/// 都可能短暂占用目录，立即失败会误报「项目被占用」。
+pub(crate) fn rename_retry(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    let attempts = if cfg!(windows) { 25 } else { 3 };
+    let mut last_err: Option<std::io::Error> = None;
+    for attempt in 0..attempts {
+        match std::fs::rename(from, to) {
+            Ok(_) => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                if attempt + 1 < attempts {
+                    std::thread::sleep(std::time::Duration::from_millis(80));
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "重命名失败")))
 }
 
 #[tauri::command]

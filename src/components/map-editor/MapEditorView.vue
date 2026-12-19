@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, reactive, watch, computed, nextTick, onBeforeUnmount } from 'vue'
+import { ref, reactive, watch, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import MapToolbar from './MapToolbar.vue'
 import MapCanvas from './MapCanvas.vue'
@@ -146,7 +146,19 @@ function onTileWorkspaceResizeEnd() {
   window.removeEventListener('pointerup', onTileWorkspaceResizeEnd)
 }
 
+// 切换 / 关闭项目前先冲刷待执行的自动保存：地图自动保存有 1.5 秒防抖，
+// 不冲刷的话最后一段修改还没进工作区，保存项目时就会漏掉
+let unregisterEditorFlush: (() => void) | null = null
+onMounted(() => {
+  unregisterEditorFlush = projectStore.registerEditorFlush(async () => {
+    if (!mapStore.currentMapPath) return
+    await saveMapToProject(undefined, true)
+  })
+})
+
 onBeforeUnmount(() => {
+  unregisterEditorFlush?.()
+  unregisterEditorFlush = null
   onTileWorkspaceResizeEnd()
   cancelAutoSave()
 })
@@ -268,12 +280,15 @@ function cancelAutoSave() {
 }
 
 /** 统一保存入口：先取消待执行的自动保存，避免同一次改动重复写盘 */
-async function saveMapToProject(mapName?: string) {
+async function saveMapToProject(mapName?: string, throwOnError = false) {
   cancelAutoSave()
   // 先记下本次保存覆盖的数据版本；保存期间新产生的修改不应被视为已保存
   const savedSignal = dataSignal()
-  await persistMap(mapName)
+  const changed = savedSignal !== lastSavedSignal
+  await persistMap(mapName, throwOnError)
   lastSavedSignal = savedSignal
+  // 只有内容真的变了才标记未保存：单纯切地图 / 打开地图后的对齐保存不应让项目显示“未保存”
+  if (changed) projectStore.markResourceDirty()
 }
 
 function runAutoSave() {
@@ -287,12 +302,17 @@ function runAutoSave() {
   const signal = dataSignal()
   if (signal === lastSavedSignal) return
   lastSavedSignal = signal
+  // 地图改动只写在工作区，必须标记未保存，切换 / 关闭项目时才会写回 .bc
+  projectStore.markResourceDirty()
   // 自动保存只写地图结构；矢量内容会在切图层 / 退出矢量模式时烘焙，避免打断编辑
   void persistMap()
 }
 
 function scheduleAutoSave() {
   if (!mapStore.currentMapPath) return
+  // 有真实改动就立刻把项目标成未保存：自动保存有 1.5 秒防抖，
+  // 如果用户在这之前关闭窗口，只靠写盘回调标记会漏掉这段修改
+  if (dataSignal() !== lastSavedSignal) projectStore.markResourceDirty()
   if (autoSaveTimer) clearTimeout(autoSaveTimer)
   autoSaveTimer = setTimeout(() => {
     autoSaveTimer = null

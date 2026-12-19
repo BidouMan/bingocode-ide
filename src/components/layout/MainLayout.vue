@@ -499,7 +499,18 @@ onMounted(async () => {
 onMounted(async () => {
   const t0 = performance.now()
   themeStore.initTheme()
+  // 记录初始化前的代次：如果初始化期间用户已经打开 / 新建了项目（慢机器上启动清理较慢时
+  // 完全可能发生），下面的「重置成默认空项目」必须立刻放弃，否则会把刚打开的项目
+  // 的资源卡片、代码标签整个清掉，只剩一个空的默认脚本。
+  const alreadyInitialized = projectStore.initialized
+  const epochBeforeInit = projectStore.workspaceEpoch
   await projectStore.initProject()
+  // 首次初始化会推进一次代次；已初始化（如开发时热更新重挂载）则以当前代次为基准
+  const startupEpoch = alreadyInitialized ? epochBeforeInit : epochBeforeInit + 1
+  if (projectStore.workspaceEpoch !== startupEpoch || projectStore.bingoPath) {
+    console.log('[Perf] Startup: 用户已切换项目，跳过默认项目重置')
+    return
+  }
 
   // 启动永远是全新默认项目：清空游戏模式的残留状态。
   // default 目录每次启动都会被 init_default_project 清空，
@@ -519,7 +530,10 @@ onMounted(async () => {
     const name = '游戏脚本_1.py'
     editorStore.setActiveEditorMode('code')
     await invoke('create_dir', { path: `${projectRoot}/code` })
+    // 每次 await 后都检查代次：中途打开项目时绝不能继续写默认文件/清单
+    if (projectStore.workspaceEpoch !== startupEpoch) return
     await invoke('write_file', { path: `${projectRoot}/code/${name}`, content: '' })
+    if (projectStore.workspaceEpoch !== startupEpoch) return
     // 只给默认文件挂上路径，绝不扫描 code/ 目录：那里可能残留上一个会话、
     // 代码模式或旧项目包写进去的文件，一旦被扫描进来就会被游戏运行一起执行
     editorStore.resetGameTabsToDefault(projectRoot, name)
@@ -542,6 +556,9 @@ window.addEventListener('contextmenu', () => { closeTabCtxMenu() })
 // Monaco 编辑器内按键被其自身命令拦截（不冒泡到 window），因此编辑器内
 // 通过 game-save 事件、编辑器外通过 keydown 监听，两个入口汇合到这里
 let _savingProject = false
+// 项目操作必须串行：快速双击“打开最近项目”或在打开途中按 Ctrl+S，
+// 不能让两个解包 / 打包流程交错使用同一个工作区。
+let fileMenuBusy = false
 async function runGameSave() {
   if (_savingProject) return
   _savingProject = true
@@ -573,17 +590,45 @@ let pendingClose = false
 
 if (_appWindow) {
   _appWindow.onCloseRequested(async (e: { preventDefault: () => void }) => {
-    if (pendingClose) {
+    if (pendingClose) return
+    // 保存 / 打开还在进行时不能关闭，否则用户会在项目包尚未写完时退出
+    if (fileMenuBusy) {
+      e.preventDefault()
+      await message('正在保存或打开项目，请完成后再关闭窗口。', { title: '项目操作进行中' })
       return
     }
-    if (editorStore.hasUnsavedTabs) {
+    if (editorStore.hasUnsavedTabs || projectStore.resourceDirty) {
       e.preventDefault()
-      const shouldSave = await ask('有未保存的代码，是否保存？', { title: '未保存的代码', kind: 'warning' })
+      const shouldSave = await ask('有未保存的代码或素材，是否保存？', { title: '未保存的内容', kind: 'warning' })
       if (shouldSave) {
         // 游戏模式里「+」新建但还没运行过的标签没有路径，先落到项目 code/ 再保存其余文件，
         // 否则这类标签的内容会随窗口关闭直接丢掉
         await projectStore.flushCodeTabs().catch(() => {})
         await editorStore.saveAllModifiedTabs()
+        // saveProject / saveProjectAs 内部会先冲刷角色 / 地图编辑器再打包。
+        // 保存失败或用户取消另存为时必须中止关闭，不能“选了保存却仍丢数据”。
+        let saved = true
+        if (projectStore.bingoPath) {
+          saved = await projectStore.saveProject()
+        } else if (
+          hasUnsavedProjectResources() ||
+          editorStore.gameTabs.some(tab => tab.content.trim().length > 0)
+        ) {
+          const path = await save({
+            title: '保存项目',
+            filters: [{ name: 'BingoCode 项目', extensions: ['bc'] }],
+            defaultPath: `${projectStore.name || '未命名项目'}.bc`,
+          })
+          if (!path) return
+          saved = await projectStore.saveProjectAs(path)
+        }
+        if (!saved) {
+          await message(projectStore.lastError || '保存失败，请重试。窗口未关闭。', {
+            title: '保存项目失败',
+            kind: 'error',
+          })
+          return
+        }
       }
     }
     pendingClose = true
@@ -839,7 +884,32 @@ function openSettingsSubmenu(name: string) {
 // ====== 引擎设置：新建地图的默认图块尺寸 ======
 const defaultTileSizeChoices = [16, 32, 64]
 
+// 当前工作区里是否有「只存在于工作区」的素材（上传的角色 / 地图 / 音效）。
+// 这些素材只有在保存项目打进 .bc 后才能恢复，切换项目前必须确保已经保存。
+function hasUnsavedProjectResources(): boolean {
+  return (
+    resourceStore.sprites.length > 0 ||
+    resourceStore.maps.length > 0 ||
+    resourceStore.sounds.length > 0
+  )
+}
+
 async function fileMenuAction(action: string, payload?: { path?: string }) {
+  // 退出 / 新建窗口不触碰当前工作区，不需要进入项目 IO 锁
+  if (action === 'exit' || action === 'newWindow') {
+    await runFileMenuAction(action, payload)
+    return
+  }
+  if (fileMenuBusy) return
+  fileMenuBusy = true
+  try {
+    await runFileMenuAction(action, payload)
+  } finally {
+    fileMenuBusy = false
+  }
+}
+
+async function runFileMenuAction(action: string, payload?: { path?: string }) {
   closeFileMenu()
 
   // 打开最近项目：路径可能已失效，先检查；失效就清理记录，不打断当前项目
@@ -878,20 +948,31 @@ async function fileMenuAction(action: string, payload?: { path?: string }) {
     }
   }
 
-  // 切换项目前：新建/打开会用新的工作区整体替换当前项目（同一目录会被清空），
-  // 因此不能“先保存到项目目录再清空”——那样保存的代码马上就会被删掉。
-  // 已经保存过 .bc 的项目（bingoPath 有值）先写回该文件再继续，避免丢失；
-  // 从未保存过的项目无法自动保存，明确提示后由用户决定是否继续。
-  if ((action === 'new' || action === 'open' || action === 'openRecent') && editorStore.hasUnsavedTabs) {
+  // 切换项目前：新建/打开会用新的工作区整体替换当前项目（同一目录会被清空）。
+  // 已经保存过 .bc 的项目先无条件写回该文件——上传的角色 / 地图 / 音效只存在于工作区，
+  // 必须打进 .bc 才能在下次打开时恢复；只判断「代码标签有没有改动」会漏掉这些素材，
+  // 导致「资源面板里看得到、重新打开项目后运行却说找不到角色 / 地图」。
+  if (action === 'new' || action === 'open' || action === 'openRecent') {
+    // 慢机器上启动初始化可能还没结束：先等它就绪，避免和启动清理抢同一个工作区
+    await projectStore.initProject().catch(() => {})
     if (projectStore.bingoPath) {
-      await projectStore.saveProject()
+      const saved = await projectStore.saveProject()
+      if (!saved) {
+        const proceed = await ask(
+          `当前项目保存失败：${projectStore.lastError || '未知原因'}。\n继续操作会替换当前项目，未保存的素材可能丢失。是否继续？`,
+          { title: '保存失败', kind: 'warning' },
+        )
+        if (!proceed) return
+      }
       // 代码模式的未保存文件不属于项目包，也各自存回自己的路径，避免切换项目时丢掉
-      await editorStore.saveAllModifiedTabs()
-    } else {
-      const proceed = await ask('新建 / 打开项目会替换当前项目，未保存的代码会丢失。是否继续？', {
-        title: '切换项目',
-        kind: 'warning',
-      })
+      if (editorStore.hasUnsavedTabs) {
+        await editorStore.saveAllModifiedTabs()
+      }
+    } else if (editorStore.hasUnsavedTabs || hasUnsavedProjectResources()) {
+      const proceed = await ask(
+        '当前项目还没有保存过，直接新建 / 打开项目会丢失已有的代码和素材。是否继续？',
+        { title: '切换项目', kind: 'warning' },
+      )
       if (!proceed) return
     }
   }
@@ -933,8 +1014,15 @@ async function fileMenuAction(action: string, payload?: { path?: string }) {
       }
       if (!path) break
       const openOk = await projectStore.openProject(path)
-      // 打开失败时中止，避免误清空当前工作区
-      if (!openOk) break
+      // 打开失败时中止，避免误清空当前工作区；必须明确告知用户，
+      // 否则界面仍停留在上一个项目，运行起来会提示找不到角色 / 地图
+      if (!openOk) {
+        await message(projectStore.lastError || '打开项目失败，请重试', {
+          title: '打开项目失败',
+          kind: 'error',
+        })
+        break
+      }
       const root = projectStore.root
       if (!root) break
 
@@ -954,7 +1042,13 @@ async function fileMenuAction(action: string, payload?: { path?: string }) {
     case 'save': {
       if (projectStore.bingoPath) {
         // 已有保存路径，直接保存
-        await projectStore.saveProject()
+        const ok = await projectStore.saveProject()
+        if (!ok) {
+          await message(projectStore.lastError || '保存失败，请重试', {
+            title: '保存项目失败',
+            kind: 'error',
+          })
+        }
       } else {
         // 首次保存，弹窗选择路径
         const path = await save({
@@ -963,7 +1057,13 @@ async function fileMenuAction(action: string, payload?: { path?: string }) {
           defaultPath: `${projectStore.name || '未命名项目'}.bc`,
         })
         if (!path) break
-        await projectStore.saveProjectAs(path)
+        const ok = await projectStore.saveProjectAs(path)
+        if (!ok) {
+          await message(projectStore.lastError || '保存失败，请重试', {
+            title: '保存项目失败',
+            kind: 'error',
+          })
+        }
       }
       break
     }
@@ -975,7 +1075,13 @@ async function fileMenuAction(action: string, payload?: { path?: string }) {
         defaultPath: `${projectStore.name || '未命名项目'}.bc`,
       })
       if (!path) break
-      await projectStore.saveProjectAs(path)
+      const ok = await projectStore.saveProjectAs(path)
+      if (!ok) {
+        await message(projectStore.lastError || '保存失败，请重试', {
+          title: '保存项目失败',
+          kind: 'error',
+        })
+      }
       break
     }
 
@@ -1048,6 +1154,8 @@ async function openResource(item: { id: string; name: string; type: string; cont
 
 function onResourceUploaded(type: string, name: string, content?: string) {
   editorStore.setResourceTab(type as any)
+  // 上传的文件只写进了工作区：标记为未保存，关闭 / 切换项目时才能提醒保存
+  projectStore.markResourceDirty()
 }
 
 function onOpenLibrary(type: string) {
@@ -1120,6 +1228,7 @@ function onPaintSaved(id: string, _name: string) {
   // 保存后自动进入角色编辑器：选中角色并切到 sprite 编辑模式。
   // 追加模式下 id 不变 → selectedSpriteId watch 不触发，需手动重载帧列表
   const isAppend = resourceStore.selectedSpriteId === id
+  projectStore.markResourceDirty()
   resourceStore.selectedSpriteId = id
   editorStore.setResourceTab('sprite')
   editorStore.setGameMode(true)
@@ -1168,6 +1277,7 @@ async function onMapImageSaved(
   height: number,
   sidecar: PaintSidecarFrame[] | null
 ) {
+  projectStore.markResourceDirty()
   const target = mapPaintTarget.value
   const projectRoot = projectStore.root
   if (!projectRoot) {
@@ -1316,6 +1426,7 @@ async function onCreateMap() {
 
   // 添加到资源管理器并直接进入地图编辑页
   const id = resourceStore.addItem({ name, type: 'map', path: mapDir })
+  projectStore.markResourceDirty()
   editorStore.setGameMode(true)
   editorStore.setActiveEditorMode('map')
   editorStore.setResourceTab('map')
@@ -1324,12 +1435,14 @@ async function onCreateMap() {
 }
 
 function onSpriteLibImported(id: string, name: string, bgsUrl: string) {
+  projectStore.markResourceDirty()
   resourceStore.selectedSpriteId = id
   editorStore.setResourceTab('sprite')
   currentPage.value = 0
 }
 
 function onSoundLibImported(id: string, name: string) {
+  projectStore.markResourceDirty()
   selectedResource.value = id
   editorStore.setResourceTab('sound')
   currentPage.value = 0
@@ -1360,6 +1473,7 @@ async function onMapLibImported(bgmUrl: string, name: string) {
 
   const projectPath = `${projectRoot}/assets/maps/${mapName}`
   const id = resourceStore.addItem({ name: mapName, type: 'map', path: projectPath })
+  projectStore.markResourceDirty()
 
   // .bgm 内 map.json 的路径嵌入了原地图名（assets/maps/<原名>/...），且 Rust zip 解压
   // 可能损坏 map.json（layers/tilesets 被清空）——直接用 JSZip 从原始 .bgm 读 map.json，
@@ -1480,6 +1594,7 @@ async function createImageMapProject(fileName: string, opts: { bytes?: number[];
   const thumbDataUrl = await writeMapThumbnail(mapDir, `${projectRoot}/${imageRelPath}`, 40 * 16, 30 * 16)
 
   const newItemId = resourceStore.addItem({ name: mapName, type: 'map', path: mapDir })
+  projectStore.markResourceDirty()
   editorStore.setResourceTab('map')
   currentPage.value = 0
   // 从地图编辑器内选图时直接载入新地图，否则进入编辑页后图层为空
@@ -1572,6 +1687,7 @@ async function onResLibImported(path: string, kind?: 'tile' | 'tileset', tileSiz
       collisionType: '图像',
       collisionEnabled: false,
     })
+    projectStore.markResourceDirty()
     editorStore.setActiveEditorMode('map')
     editorStore.setResourceTab('map')
     currentPage.value = 0
@@ -1583,6 +1699,7 @@ async function onResLibImported(path: string, kind?: 'tile' | 'tileset', tileSiz
   const engineDir = await invoke<string>('get_engine_assets_dir')
   const imported = await importTileImage(`${engineDir}${path}`, { fileName, kind, tileSize })
   if (!imported) return
+  projectStore.markResourceDirty()
   const resourceId = mapStore.addResource({
     name,
     path: imported.path,
@@ -1737,6 +1854,7 @@ function closeSpriteContextMenu() {
 function deleteSpriteFromContext(id: string) {
   const item = resourceStore.sprites.find(i => i.id === id)
   resourceStore.removeItem(id, 'sprite')
+  projectStore.markResourceDirty()
   if (resourceStore.selectedSpriteId === id) resourceStore.selectedSpriteId = null
   spriteContextMenu.value.show = false
   // 同步删除项目目录中的文件（失败必须留痕：磁盘残留会让引擎按名字解析到已删除的旧角色）
@@ -1749,6 +1867,7 @@ function deleteMapFromContext(id: string) {
   // 否则它会继续对着已删除的目录绘制，绘制写盘会把删掉的目录重新造出来
   const wasOpen = mapStore.currentMapPath === id
   resourceStore.removeItem(id, 'map')
+  projectStore.markResourceDirty()
   // 目录已删除，之后的「新建 / 绘制地图」可能复用同名目录（地图N）：
   // 侧车标记一次工作区变更，让编辑器丢掉该路径的图片缓存，避免新地图显示旧画面
   projectStore.bumpWorkspaceEpoch()
@@ -1894,6 +2013,7 @@ function confirmSpriteRename() {
   migrateSpriteDir(oldName, val).then((res) => {
     if (!res.ok) return
     resourceStore.renameItem(renameId, val)
+    projectStore.markResourceDirty()
     // 优先用迁移返回的真实路径（图片角色带扩展名）
     if (res.path) {
       item.path = res.path
@@ -1957,6 +2077,7 @@ function confirmMapRename() {
     // 否则所有图片路径都会指向一个不存在的目录，图层缩略图变“？”、内容消失、绘制失效
     if (!ok) return
     resourceStore.renameItem(renameId, val)
+    projectStore.markResourceDirty()
     // 更新 item.path
     if (projectStore.root) {
       item.path = `${projectStore.root}/assets/maps/${val}`
@@ -2127,6 +2248,7 @@ function confirmSoundRename() {
   migrateSoundFile(oldName, val).then((res) => {
     if (!res.ok) return
     resourceStore.renameItem(renameId, val)
+    projectStore.markResourceDirty()
     if (res.path) item.path = res.path
   })
 }
@@ -2138,6 +2260,7 @@ function cancelSoundRename() {
 function deleteSoundFromContext(id: string) {
   const item = resourceStore.sounds.find(i => i.id === id)
   resourceStore.removeItem(id, 'sound')
+  projectStore.markResourceDirty()
   if (selectedResource.value === id) {
     selectedResource.value = resourceStore.sounds.length > 0 ? resourceStore.sounds[0].id : null
   }
@@ -2190,6 +2313,7 @@ function deleteCodeFromContext(id: string) {
   const idx = tabs.findIndex(t => t.id === id)
   if (idx >= 0) editorStore.closeTab(idx)
   resourceStore.removeItem(id, 'code')
+  projectStore.markResourceDirty()
   codeContextMenu.value.show = false
   // 同步删除项目目录中的文件
   if (item?.path) invoke('delete_path', { path: item.path }).catch(() => {})

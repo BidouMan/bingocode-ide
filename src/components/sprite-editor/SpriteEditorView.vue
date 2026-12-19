@@ -2,6 +2,7 @@
 import { ref, reactive, computed, watch, watchEffect, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useResourceStore } from '../../stores/resource'
 import { useEditorStore } from '../../stores/editor'
+import { useProjectStore } from '../../stores/project'
 import { invoke } from '@tauri-apps/api/core'
 import type { SpriteData, SpriteAnimation, SpriteTransform, SpriteFrame } from '../../composables/useSpriteData'
 import { readSpriteFromPath, revokeSpriteUrls, saveSpriteConfig, saveBsfManifest, isImageSpritePath, buildSingleFrameBsfMeta, imageSpriteToBsfDir, loadImage, DEFAULT_SPRITE_TRANSFORM, imageContentBox } from '../../composables/useSpriteData'
@@ -70,6 +71,7 @@ import iconChevron from '../../assets/icons/right_arrow.svg'
 
 const resourceStore = useResourceStore()
 const editorStore = useEditorStore()
+const projectStore = useProjectStore()
 const fileDialog = useFileDialog()
 
 /** 中心锚点图形标记：去掉 XML 声明、给根 svg 内联尺寸，直接内联进 DOM（画布与变换手柄中心共用）
@@ -277,6 +279,10 @@ function redrawSpriteImages() {
 
 const currentSprite = ref<SpriteData | null>(null)
 const currentSpritePath = ref('')
+// 自动保存定时器（提前声明：选择清空的 watch 会立即执行，需要在其中取消它）
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+// 上次载入 / 保存时的角色快照：只有真正发生变化才把项目标记为「有未保存素材」
+let lastPersistedSnapshot = ''
 
 // 当前已加载角色对应的资源 id：用于区分「重命名当前角色」与「切换到别的角色」
 const currentSpriteId = ref<string | null>(null)
@@ -344,6 +350,7 @@ async function commitSpriteRename() {
   }
 
   resourceStore.renameItem(item.id, val)
+  projectStore.markResourceDirty()
   sprite.name = val
   if (newPath) {
     item.path = newPath
@@ -439,6 +446,12 @@ watch(
   (id) => {
     if (!id) {
       // 项目切换/资源清空后不得残留上一个项目的角色
+      // 同时取消待执行的自动保存：否则 300ms 后会把旧项目的数据写进刚打开的新工作区
+      if (saveTimer) {
+        clearTimeout(saveTimer)
+        saveTimer = null
+      }
+      lastPersistedSnapshot = ''
       revokeSpriteUrls(currentSprite.value)
       currentSprite.value = null
       currentSpritePath.value = ''
@@ -465,12 +478,22 @@ watch(
 )
 
 // 自动保存：每次修改后写回 config.json / manifest.json
-let saveTimer: ReturnType<typeof setTimeout> | null = null
 // 默认渲染帧是否被改过：保存成功后据此刷新资源面板缩略图（其他字段修改不需要）
 let defaultFrameDirty = false
+// 调度自动保存时的工作区代次：项目切换后代次改变，旧角色的保存必须作废，
+// 否则会把上一个项目的数据写进刚解压出来的新项目目录
 function scheduleSave() {
   if (saveTimer) clearTimeout(saveTimer)
-  saveTimer = setTimeout(persistSprite, 300)
+  // 有真实改动就立刻把项目标成未保存：自动保存有 300ms 防抖，
+  // 若用户在这之前关闭窗口，只靠写盘回调标记会漏掉这段修改
+  if (
+    currentSprite.value &&
+    JSON.stringify(currentSprite.value) !== lastPersistedSnapshot
+  ) {
+    projectStore.markResourceDirty()
+  }
+  const epoch = projectStore.workspaceEpoch
+  saveTimer = setTimeout(() => persistSprite(epoch), 300)
 }
 
 /**
@@ -479,14 +502,17 @@ function scheduleSave() {
  * - 单图角色（png 等）：中心点/碰撞/挂点无处可存 → 首次落盘时转正为 .bsf 目录
  * - 旧 .bgs 目录角色写 config.json（segments）
  */
-async function persistSprite() {
+async function persistSprite(expectedEpoch?: number, throwOnError = false) {
   const sprite = currentSprite.value
   let path = currentSpritePath.value
   if (!sprite || !path) return
+  // 项目已切换：这次自动保存属于上一个项目，直接丢弃，避免污染新工作区
+  if (expectedEpoch !== undefined && expectedEpoch !== projectStore.workspaceEpoch) return
   try {
     if (sprite.bsf) {
       if (isImageSpritePath(path)) {
         path = await imageSpriteToBsfDir(path, sprite)
+        if (expectedEpoch !== undefined && expectedEpoch !== projectStore.workspaceEpoch) return
         currentSpritePath.value = path
         if (resourceStore.selectedSpriteId) resourceStore.updateItemPath(resourceStore.selectedSpriteId, path)
       } else {
@@ -494,6 +520,12 @@ async function persistSprite() {
       }
     } else {
       await saveSpriteConfig(path, sprite)
+    }
+    // 只有内容真的变了才标记项目未保存（载入角色时也会触发一次自动保存）
+    const snapshot = JSON.stringify(sprite)
+    if (snapshot !== lastPersistedSnapshot) {
+      lastPersistedSnapshot = snapshot
+      projectStore.markResourceDirty()
     }
     if (defaultFrameDirty) {
       defaultFrameDirty = false
@@ -504,6 +536,8 @@ async function persistSprite() {
     }
   } catch (e) {
     console.error('自动保存角色失败:', e)
+    // 项目保存 / 切换前的强制落盘必须把错误交给上层，不能继续打出残缺项目包
+    if (throwOnError) throw e
   }
 }
 
@@ -580,6 +614,8 @@ async function loadSprite(item: { id: string; name: string; path: string }) {
     }
     currentSpritePath.value = item.path
     currentSpriteId.value = item.id
+    // 记录载入时的快照：载入触发的自动保存不应把项目误标成「有未保存素材」
+    lastPersistedSnapshot = JSON.stringify(currentSprite.value)
     loadError.value = null
     // 自然尺寸：.bsf 取画布（sheet 是几十帧拼图，尺寸不能当素材尺寸），其余取首帧图片尺寸
     await updateSpriteNaturalSize()
@@ -688,6 +724,7 @@ async function onImportFrameBlobs(blobs: Blob[]) {
       currentSpritePath.value = res.newPath
     }
     if (id) resourceStore.bumpSpriteThumb(id)
+    projectStore.markResourceDirty()
     await reloadSprite()
     if (oldCount < (currentSprite.value?.frames.length ?? 0)) {
       selectFrame(oldCount)
@@ -3240,7 +3277,16 @@ watch(
 )
 
 // 注册全局 mouseup 监听
+let unregisterEditorFlush: (() => void) | null = null
 onMounted(() => {
+  // 切换 / 关闭项目前先冲刷待执行的自动保存，避免最后 300ms 内的角色修改被漏掉
+  unregisterEditorFlush = projectStore.registerEditorFlush(async () => {
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
+    await persistSprite(undefined, true)
+  })
   document.addEventListener('mouseup', onGlobalMouseUp)
   // 中心/标记拖拽用全局监听：拖出画布也不中断
   document.addEventListener('mousemove', onPivotDragMove)
@@ -3271,6 +3317,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  unregisterEditorFlush?.()
+  unregisterEditorFlush = null
   stopAnimation()
   revokeSpriteUrls(currentSprite.value)
   if (saveTimer) clearTimeout(saveTimer)

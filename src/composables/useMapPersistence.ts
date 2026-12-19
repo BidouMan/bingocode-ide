@@ -34,7 +34,7 @@ export function useMapPersistence(options: MapPersistenceOptions) {
     return `${mapDirPath(mapName)}/map.json`
   }
 
-  async function saveMapToProject(mapName?: string): Promise<void> {
+  async function saveMapToProject(mapName?: string, throwOnError = false): Promise<void> {
     const name = mapName ?? mapStore.mapData.name
     if (!name) {
       console.warn('[MapEditor] saveMapToProject: 地图名为空，跳过保存')
@@ -57,7 +57,10 @@ export function useMapPersistence(options: MapPersistenceOptions) {
     try {
       // 大图 / 多图层时序列化很重：交给 Worker，主线程保持流畅
       const json = await serializeMapAsync(mapStore.mapData)
-      if (epoch !== projectStore.workspaceEpoch) return
+      if (epoch !== projectStore.workspaceEpoch) {
+        if (throwOnError) throw new Error('项目已切换，地图保存已取消')
+        return
+      }
       // 原子写入（参考 Blender / Unreal 的写临时文件再替换）：
       // 先写 .tmp，再重命名覆盖正式文件，避免写盘途中崩溃导致 map.json 损坏
       const tmpPath = `${savePath}.tmp`
@@ -72,7 +75,10 @@ export function useMapPersistence(options: MapPersistenceOptions) {
 
       // 同时生成 thumbnail.png 快照（等待画面重建完成后再截图）
       const thumbDataUrl = await options.getThumbnailDataUrl()
-      if (epoch !== projectStore.workspaceEpoch) return
+      if (epoch !== projectStore.workspaceEpoch) {
+        if (throwOnError) throw new Error('项目已切换，地图保存已取消')
+        return
+      }
       if (thumbDataUrl && thumbDataUrl.startsWith('data:image/')) {
         const base64 = thumbDataUrl.split(',')[1]
         const raw = Uint8Array.from(atob(base64), c => c.charCodeAt(0))
@@ -88,6 +94,8 @@ export function useMapPersistence(options: MapPersistenceOptions) {
       if (item) item.path = dirPath
     } catch (e) {
       console.error('[MapEditor] 保存地图到项目目录失败:', e)
+      // 项目保存 / 切换前的强制落盘必须让上层中止打包，不能静默丢失地图修改
+      if (throwOnError) throw e
     }
   }
 

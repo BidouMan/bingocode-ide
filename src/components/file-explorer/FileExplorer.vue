@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { open, ask } from '@tauri-apps/plugin-dialog'
 import { invoke } from '@tauri-apps/api/core'
 import { useFileExplorerStore, type FileTreeNode } from '../../stores/fileExplorer'
@@ -23,6 +23,28 @@ const renaming = ref<{ path: string; value: string } | null>(null)
 
 // 最近文件夹下拉
 const showRecent = ref(false)
+const headerRef = ref<HTMLElement | null>(null)
+const recentDropdownRef = ref<HTMLElement | null>(null)
+
+/** 该项目是否就是当前正在打开的项目 */
+function isCurrentFolder(folder: string): boolean {
+  return samePath(folder, fileExplorerStore.workspaceFolder)
+}
+
+// 点击下拉浮层与标题之外的区域时收起（与 CustomSelect 的下拉行为保持一致）
+function onDocPointerDown(e: PointerEvent) {
+  if (!showRecent.value) return
+  const target = e.target as Node
+  if (headerRef.value?.contains(target)) return
+  if (recentDropdownRef.value?.contains(target)) return
+  showRecent.value = false
+}
+
+function onDocKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && showRecent.value) {
+    showRecent.value = false
+  }
+}
 
 const folderName = computed(() => {
   if (!fileExplorerStore.workspaceFolder) return '未打开文件夹'
@@ -50,6 +72,13 @@ const emptyFolderIconSvg = `<svg width="48" height="48" viewBox="0 0 16 16" fill
 
 onMounted(() => {
   fileExplorerStore.restoreLastFolder()
+  document.addEventListener('pointerdown', onDocPointerDown)
+  document.addEventListener('keydown', onDocKeyDown)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocPointerDown)
+  document.removeEventListener('keydown', onDocKeyDown)
 })
 
 async function openFolderPicker() {
@@ -220,6 +249,11 @@ async function deleteNode(node: FileTreeNode) {
 }
 
 async function switchToRecent(folder: string) {
+  // 选中的就是当前项目：只收起面板，不重新加载（否则会清空已打开的标签页）
+  if (isCurrentFolder(folder)) {
+    showRecent.value = false
+    return
+  }
   // 切换前：有未保存代码时提示保存（只看代码模式自己的标签）
   if (editorStore.hasUnsavedCodeTabs) {
     const shouldSave = await ask('有未保存的代码，是否保存？', { title: '未保存的代码', kind: 'warning' })
@@ -397,7 +431,7 @@ async function handleDropInto(sourcePath: string, targetDir: string) {
       </div>
     </Teleport>
     <!-- 头部：文件夹名 + 工具按钮 -->
-    <div class="fe-header">
+    <div class="fe-header" ref="headerRef">
       <div class="fe-title-wrapper" @click="hasWorkspace && (showRecent = !showRecent)">
         <span class="fe-folder-icon" v-html="folderIconSvg"></span>
         <div class="fe-title-group">
@@ -443,18 +477,22 @@ async function handleDropInto(sourcePath: string, targetDir: string) {
     </div>
 
     <!-- 最近文件夹下拉 -->
-    <div v-if="showRecent" class="fe-recent-dropdown">
+    <div v-if="showRecent" class="fe-recent-dropdown" ref="recentDropdownRef">
       <div class="fe-recent-header">最近打开</div>
       <div v-if="fileExplorerStore.recentFolders.length === 0" class="fe-recent-empty">暂无记录</div>
       <div
         v-for="folder in fileExplorerStore.recentFolders"
         :key="folder"
         class="fe-recent-item"
+        :class="{ 'fe-recent-item-current': isCurrentFolder(folder) }"
         @click.stop="switchToRecent(folder)"
       >
         <span class="fe-recent-icon" v-html="folderIconSvg"></span>
         <div class="fe-recent-info">
-          <span class="fe-recent-name">{{ (folder.replace(/\\/g, '/').split('/').pop()) || folder }}</span>
+          <span class="fe-recent-name">
+            {{ (folder.replace(/\\/g, '/').split('/').pop()) || folder }}
+            <span v-if="isCurrentFolder(folder)" class="fe-recent-badge">当前</span>
+          </span>
           <span class="fe-recent-path" :title="folder">{{ folder.replace(/\\/g, '/').split('/').slice(0, -1).join('/') }}</span>
         </div>
         <button class="fe-recent-del" @click="removeRecent(folder, $event)" v-tooltip="'移除记录'">×</button>

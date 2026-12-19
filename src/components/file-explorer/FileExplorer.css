@@ -122,6 +122,18 @@
   transition: background 0.12s;
 }
 .fe-recent-item:hover { background: var(--bg-hover); }
+/* 当前正在打开的项目：高亮 + 「当前」标记，点击只收起面板 */
+.fe-recent-item-current .fe-recent-name { color: var(--accent); }
+.fe-recent-badge {
+  margin-left: 4px;
+  padding: 0 4px;
+  font-size: 9px;
+  line-height: 14px;
+  border-radius: 2px;
+  background: rgba(91, 251, 132, 0.15);
+  color: var(--accent);
+  vertical-align: 1px;
+}
 .fe-recent-icon { display: flex; flex-shrink: 0; }
 .fe-recent-info {
   display: flex;

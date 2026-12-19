@@ -11,10 +11,12 @@ pub(crate) fn init_default_project(window: tauri::WebviewWindow) -> Result<Strin
     // 多窗口时各窗口使用自己的目录（default、default-2、default-3…），
     // 避免第二个窗口初始化时把第一个窗口正在编辑的素材清掉
     let home = user_home_dir()?;
-    let project_root = home
-        .join("BingoCodeIDE")
-        .join("Projects")
-        .join(default_project_dir_name(window.label()));
+    let projects_dir = home.join("BingoCodeIDE").join("Projects");
+    let dir_name = default_project_dir_name(window.label());
+    let project_root = projects_dir.join(&dir_name);
+
+    // 清理上次异常退出（解包换目录途中崩溃）留下的临时目录
+    cleanup_stale_swap_dirs(&projects_dir, &dir_name);
 
     // 启动时清理默认项目目录中的旧资源（保留目录结构）
     let _ = clean_default_project_assets(&project_root);
@@ -40,6 +42,24 @@ fn default_project_dir_name(label: &str) -> String {
         "default".to_string()
     } else {
         format!("default-{}", label.strip_prefix("win-").unwrap_or(label))
+    }
+}
+
+/// 清理项目目录旁边由「打开项目」事务替换留下的临时目录：
+/// - `.<dir>.incoming-<pid>-<序号>`：解包途中崩溃的临时工作区
+/// - `.<dir>.backup-<pid>-<序号>`：替换成功后没来得及删除的旧工作区
+/// 同一个窗口 label 不会并发存在，所以这些目录一定是上次异常退出的残留。
+fn cleanup_stale_swap_dirs(projects_dir: &std::path::Path, dir_name: &str) {
+    let Ok(entries) = std::fs::read_dir(projects_dir) else {
+        return;
+    };
+    let incoming = format!(".{}.incoming-", dir_name);
+    let backup = format!(".{}.backup-", dir_name);
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with(&incoming) || name.starts_with(&backup) {
+            remove_path_retry(&entry.path());
+        }
     }
 }
 
